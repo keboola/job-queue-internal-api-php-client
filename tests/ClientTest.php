@@ -1982,4 +1982,168 @@ class ClientTest extends BaseTest
             JobInterface::STATUS_ERROR,
         );
     }
+
+    public function testPatchJobAtomicallyWithoutResponseSendsVersionLockedPatchAndIgnoresResponseBody(): void
+    {
+        $mock = new MockHandler([
+            new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                self::jobResponseJson('123', ['a' => 1], 3, rowVersion: 5),
+            ),
+            // a body that does not parse as a job proves the response is not decoded
+            new Response(200, ['Content-Type' => 'application/json'], 'not a job'),
+        ]);
+
+        $container = [];
+        $stack = new HandlerStack($mock);
+        $stack->push(Middleware::history($container));
+        $client = $this->createClientWithInternalToken(options: ['handler' => $stack]);
+
+        $client->patchJobAtomicallyWithoutResponse(
+            '123',
+            fn (array $current) => new GenericJobResult(['message' => 'boom']),
+            JobInterface::STATUS_ERROR,
+        );
+
+        self::assertIsArray($container);
+        self::assertCount(2, $container);
+        self::assertIsArray($container[1]);
+
+        /** @var Request $patchRequest */
+        $patchRequest = $container[1]['request'];
+        self::assertSame('PATCH', $patchRequest->getMethod());
+        self::assertSame('http://example.com/jobs/123', $patchRequest->getUri()->__toString());
+        self::assertSame('5', $patchRequest->getHeader('Row-Version')[0]);
+        self::assertSame(
+            json_encode(['result' => ['message' => 'boom'], 'status' => JobInterface::STATUS_ERROR]),
+            $patchRequest->getBody()->getContents(),
+        );
+    }
+
+    public function testPatchJobAtomicallyWithoutResponseRetriesConflictWithRefreshedRowVersion(): void
+    {
+        $mock = new MockHandler([
+            new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                self::jobResponseJson('123', ['a' => 1], 3, rowVersion: 5),
+            ),
+            new Response(409, ['Content-Type' => 'application/json'], (string) json_encode([
+                'error' => 'Job "123" row version conflict',
+            ])),
+            new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                self::jobResponseJson('123', ['a' => 2], 3, rowVersion: 6),
+            ),
+            new Response(200, ['Content-Type' => 'application/json'], 'not a job'),
+        ]);
+
+        $container = [];
+        // bare HandlerStack: mirror production's flat stack (see single-409 test for rationale)
+        $stack = new HandlerStack($mock);
+        $stack->push(Middleware::history($container));
+        $client = $this->createClientWithInternalToken(options: ['handler' => $stack]);
+
+        $client->patchJobAtomicallyWithoutResponse(
+            '123',
+            function (array $current) {
+                $current['b'] = 1;
+                return new GenericJobResult($current);
+            },
+        );
+
+        self::assertIsArray($container);
+        self::assertCount(4, $container);
+        self::assertIsArray($container[3]);
+
+        /** @var Request $secondPatch */
+        $secondPatch = $container[3]['request'];
+        self::assertSame('6', $secondPatch->getHeader('Row-Version')[0]);
+        self::assertSame(
+            json_encode(['result' => ['a' => 2, 'b' => 1]]),
+            $secondPatch->getBody()->getContents(),
+        );
+    }
+
+    public function testPatchJobAtomicallyWithoutResponseThrowsWhenConflictRetriesAreExhausted(): void
+    {
+        $responses = [];
+        for ($i = 0; $i < 5; $i++) {
+            $responses[] = new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                self::jobResponseJson('123', ['a' => $i], 3, rowVersion: $i + 1),
+            );
+            $responses[] = new Response(409, ['Content-Type' => 'application/json'], (string) json_encode([
+                'error' => 'Job "123" row version conflict',
+            ]));
+        }
+
+        $container = [];
+        // bare HandlerStack: mirror production's flat stack (see single-409 test for rationale)
+        $stack = new HandlerStack(new MockHandler($responses));
+        $stack->push(Middleware::history($container));
+        $client = $this->createClientWithInternalToken(options: ['handler' => $stack]);
+
+        try {
+            $client->patchJobAtomicallyWithoutResponse(
+                '123',
+                fn (array $current) => new GenericJobResult(['final' => true]),
+            );
+            self::fail('Expected ResultVersionConflictException was not thrown.');
+        } catch (ResultVersionConflictException $e) {
+            self::assertStringContainsString('row version conflict not resolved', $e->getMessage());
+            self::assertSame(409, $e->getCode());
+        }
+
+        self::assertIsArray($container);
+        self::assertCount(10, $container);
+    }
+
+    public function testPatchJobAtomicallyWithoutResponseInvalidTransitionIsNotRetriedAndPropagates(): void
+    {
+        $mock = new MockHandler([
+            new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                self::jobResponseJson('123', ['a' => 1], 3, rowVersion: 5),
+            ),
+            new Response(400, ['Content-Type' => 'application/json'], (string) json_encode([
+                'error' => 'Invalid status transition',
+                'context' => ['stringCode' => StateTerminalException::STRING_CODE],
+            ])),
+        ]);
+
+        $container = [];
+        // bare HandlerStack: mirror production's flat stack (see single-409 test for rationale)
+        $stack = new HandlerStack($mock);
+        $stack->push(Middleware::history($container));
+        $client = $this->createClientWithInternalToken(options: ['handler' => $stack]);
+
+        try {
+            $client->patchJobAtomicallyWithoutResponse(
+                '123',
+                fn (array $current) => new GenericJobResult(['message' => 'late']),
+                JobInterface::STATUS_SUCCESS,
+            );
+            self::fail('Expected StateTerminalException was not thrown.');
+        } catch (ClientException $e) {
+            self::assertInstanceOf(StateTerminalException::class, $e);
+        }
+
+        self::assertIsArray($container);
+        self::assertCount(2, $container);
+    }
+
+    public function testPatchJobAtomicallyWithoutResponseInvalidJobId(): void
+    {
+        $client = $this->createClientWithInternalToken();
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('Invalid job ID: "".');
+
+        $client->patchJobAtomicallyWithoutResponse('', fn (array $current) => new GenericJobResult($current));
+    }
 }

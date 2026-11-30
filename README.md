@@ -50,6 +50,12 @@ $job = $client->patchJobResultAtomically('123', function (array $current): Gener
 `GenericJobResult` is a trivial `\JsonSerializable` wrapper for callers that do not have their
 own result value object.
 
+`patchJobAtomically()` does the same under the whole-row `Row-Version` lock and can transition
+`status` and write `metrics` in the same request. It returns the updated job, decoded from the
+response. When you do not need it, call `patchJobAtomicallyWithoutResponse()` instead: it sends the
+same request but does not decode the response, which carries the whole job result and can be large
+(e.g. a Conditional Flow result with all its tasks).
+
 ## Development
 Prerequisites:
 * configured `az` and `aws` CLI tools (run `az login` and `aws configure --profile keboola-dev-platform-services`)

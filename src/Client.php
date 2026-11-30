@@ -391,23 +391,59 @@ class Client
         ?JobMetrics $metrics = null,
     ): PlainJobInterface {
         $attempt = function () use ($jobId, $resultMutator, $status, $metrics): PlainJobInterface {
-            $currentJob = $this->getJob($jobId);
-            $payload = $this->resolveMutatorPayload($resultMutator, $currentJob->getResult());
-            $body = ['result' => $payload];
-            if ($status !== null) {
-                $body['status'] = $status;
-            }
-            if ($metrics !== null) {
-                $body['metrics'] = $metrics->jsonSerialize();
-            }
-            return $this->sendPatchJobRequest(
-                $jobId,
-                $body,
-                ['Row-Version' => (string) $currentJob->getRowVersion()],
-            );
+            [$body, $headers] = $this->buildVersionLockedJobPatch($jobId, $resultMutator, $status, $metrics);
+            return $this->sendPatchJobRequest($jobId, $body, $headers);
         };
 
-        return $this->runVersionLockedPatch($jobId, $attempt);
+        /** @var TJob $job */
+        $job = $this->runVersionLockedPatch($jobId, $attempt);
+        return $job;
+    }
+
+    /**
+     * Same write as {@see patchJobAtomically()}, but the response is not decoded into a job. Use it when the
+     * caller does not need the updated job: the response carries the whole job result, which can be large.
+     *
+     * @param callable(array<mixed>): JsonSerializable $resultMutator
+     * @throws ResultVersionConflictException when the version conflict is not resolved within the retry budget
+     */
+    public function patchJobAtomicallyWithoutResponse(
+        string $jobId,
+        callable $resultMutator,
+        ?string $status = null,
+        ?JobMetrics $metrics = null,
+    ): void {
+        $this->runVersionLockedPatch($jobId, function () use ($jobId, $resultMutator, $status, $metrics): null {
+            [$body, $headers] = $this->buildVersionLockedJobPatch($jobId, $resultMutator, $status, $metrics);
+            $this->sendRequestWithoutResponse($this->createRequest(
+                'PATCH',
+                'jobs/' . $jobId,
+                (string) json_encode($body, JSON_THROW_ON_ERROR),
+                $headers,
+            ));
+            return null;
+        });
+    }
+
+    /**
+     * @param callable(array<mixed>): JsonSerializable $resultMutator
+     * @return array{array<string, mixed>, array<string, string>}
+     */
+    private function buildVersionLockedJobPatch(
+        string $jobId,
+        callable $resultMutator,
+        ?string $status,
+        ?JobMetrics $metrics,
+    ): array {
+        $currentJob = $this->getJob($jobId);
+        $body = ['result' => $this->resolveMutatorPayload($resultMutator, $currentJob->getResult())];
+        if ($status !== null) {
+            $body['status'] = $status;
+        }
+        if ($metrics !== null) {
+            $body['metrics'] = $metrics->jsonSerialize();
+        }
+        return [$body, ['Row-Version' => (string) $currentJob->getRowVersion()]];
     }
 
     /**
@@ -415,11 +451,12 @@ class Client
      * retries are exhausted, converts the 409 into a {@see ResultVersionConflictException} rather than
      * letting the concurrent change be overwritten (which would defeat the locking).
      *
-     * @param callable(): PlainJobInterface $attempt
-     * @return TJob
+     * @template TAttemptResult
+     * @param callable(): TAttemptResult $attempt
+     * @return TAttemptResult
      * @throws ResultVersionConflictException when the version conflict is not resolved within the retry budget
      */
-    private function runVersionLockedPatch(string $jobId, callable $attempt): PlainJobInterface
+    private function runVersionLockedPatch(string $jobId, callable $attempt): mixed
     {
         if ($jobId === '') {
             throw new ClientException(sprintf('Invalid job ID: "%s".', $jobId));
@@ -437,9 +474,9 @@ class Client
         );
 
         try {
-            /** @var TJob $job */
-            $job = $retryProxy->call($attempt);
-            return $job;
+            /** @var TAttemptResult $result */
+            $result = $retryProxy->call($attempt);
+            return $result;
             // RetryProxy::call() rethrows the action's last exception (a 409 ClientException on
             // exhaustion); PHPStan cannot infer this through its mixed/@throws signature.
             // @phpstan-ignore catch.neverThrown
@@ -780,18 +817,32 @@ class Client
         try {
             return $this->apiClient->sendRequestAndMapResponse($request, ArrayResponse::class)->data;
         } catch (ApiClientException $e) {
-            $statusCode = $e->getStatusCode();
-            // Client (4xx) errors mirror the historical client: the body is decoded first, so an
-            // unparseable/empty body surfaces as an "Unable to parse..." ClientException (code 0),
-            // and a recognised context.stringCode maps to a typed exception. Server (5xx) errors,
-            // transport failures and non-JSON success bodies are surfaced with the base message/code.
-            if ($statusCode !== null && $statusCode >= 400 && $statusCode < 500) {
-                $body = $this->decodeResponseBody((string) $e->getResponseBody());
-                $this->throwExceptionByStringCode($body, $e);
-                throw new ClientException($e->getMessage(), $e->getCode(), $e, $body);
-            }
-            throw new ClientException($e->getMessage(), $e->getCode(), $e);
+            throw $this->convertApiClientException($e);
         }
+    }
+
+    private function sendRequestWithoutResponse(Request $request): void
+    {
+        try {
+            $this->apiClient->sendRequest($request);
+        } catch (ApiClientException $e) {
+            throw $this->convertApiClientException($e);
+        }
+    }
+
+    private function convertApiClientException(ApiClientException $e): ClientException
+    {
+        $statusCode = $e->getStatusCode();
+        // Client (4xx) errors mirror the historical client: the body is decoded first, so an
+        // unparseable/empty body surfaces as an "Unable to parse..." ClientException (code 0),
+        // and a recognised context.stringCode maps to a typed exception. Server (5xx) errors,
+        // transport failures and non-JSON success bodies are surfaced with the base message/code.
+        if ($statusCode !== null && $statusCode >= 400 && $statusCode < 500) {
+            $body = $this->decodeResponseBody((string) $e->getResponseBody());
+            $this->throwExceptionByStringCode($body, $e);
+            return new ClientException($e->getMessage(), $e->getCode(), $e, $body);
+        }
+        return new ClientException($e->getMessage(), $e->getCode(), $e);
     }
 
     /**
