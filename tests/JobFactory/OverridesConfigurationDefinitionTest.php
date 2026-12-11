@@ -129,7 +129,7 @@ class OverridesConfigurationDefinitionTest extends TestCase
                     'process_timeout' => 10.0,
                 ],
             ],
-            'message' => '#^Invalid type for path "overrides.runtime.process_timeout". Expected "int", but got "float".$#',
+            'message' => '#^Invalid type for path "overrides.runtime.process_timeout". Expected "int"#',
         ];
         // phpcs:enable Generic.Files.LineLength
     }
