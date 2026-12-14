@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Keboola\JobQueueInternalClient\Tests;
 
+use DateTime;
 use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\JobFactory\JobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\JobType;
 use Keboola\JobQueueInternalClient\JobListOptions;
 use PHPUnit\Framework\TestCase;
-use Safe\DateTime;
 
 class JobListOptionsTest extends TestCase
 {
@@ -31,13 +31,13 @@ class JobListOptionsTest extends TestCase
         $jobListOptions->setTags(['1.1.1', '1.2.3']);
         $jobListOptions->setParentRunId('123');
         $jobListOptions->setType(JobType::STANDARD);
-        $jobListOptions->setCreatedTimeFrom(DateTime::createFromFormat('Y-m-d H:i:s', '2022-02-02 1:12:23'));
-        $jobListOptions->setCreatedTimeTo(DateTime::createFromFormat('Y-m-d H:i:s', '2022-02-20 1:12:23'));
-        $jobListOptions->setStartTimeFrom(DateTime::createFromFormat('Y-m-d H:i:s', '2021-02-02 1:12:23'));
-        $jobListOptions->setStartTimeTo(DateTime::createFromFormat('Y-m-d H:i:s', '2021-02-20 1:12:23'));
-        $jobListOptions->setEndTimeFrom(DateTime::createFromFormat('Y-m-d H:i:s', '2020-02-02 1:12:23'));
-        $jobListOptions->setEndTimeTo(DateTime::createFromFormat('Y-m-d H:i:s', '2020-02-20 1:12:23'));
-        $jobListOptions->setDelayedStartTime(DateTime::createFromFormat('Y-m-d H:i:s', '2023-02-20 1:12:23'));
+        $jobListOptions->setCreatedTimeFrom(new DateTime('2022-02-02 1:12:23'));
+        $jobListOptions->setCreatedTimeTo(new DateTime('2022-02-20 1:12:23'));
+        $jobListOptions->setStartTimeFrom(new DateTime('2021-02-02 1:12:23'));
+        $jobListOptions->setStartTimeTo(new DateTime('2021-02-20 1:12:23'));
+        $jobListOptions->setEndTimeFrom(new DateTime('2020-02-02 1:12:23'));
+        $jobListOptions->setEndTimeTo(new DateTime('2020-02-20 1:12:23'));
+        $jobListOptions->setDelayedStartTime(new DateTime('2023-02-20 1:12:23'));
         $jobListOptions->setDurationSecondsFrom(5);
         $jobListOptions->setDurationSecondsTo(7200);
         $jobListOptions->setSortOrder(JobListOptions::SORT_ORDER_DESC);

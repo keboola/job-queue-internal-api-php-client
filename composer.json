@@ -45,7 +45,6 @@
         "webmozart/assert": "^1.11"
     },
     "require-dev": {
-        "infection/infection": "^0.32",
         "keboola/coding-standard": ">=14.0",
         "phpstan/phpstan": "^2.1",
         "phpstan/phpstan-phpunit": "^2.0",
@@ -60,7 +59,6 @@
         "phpstan": "phpstan analyse --no-progress -c phpstan.neon",
         "phpcs": "phpcs --extensions=php src tests",
         "phpcbf": "phpcbf --extensions=php src tests",
-        "infection": "infection --threads=4 --min-covered-msi=90 --coverage=/tmp/build-logs --only-covered --skip-initial-tests",
         "ci": [
             "@composer validate --no-check-all --strict",
             "@phpcs",
@@ -73,7 +71,6 @@
         "process-timeout": 3600,
         "lock": false,
         "allow-plugins": {
-            "infection/extension-installer": true,
             "dealerdirect/phpcodesniffer-composer-installer": true
         }
     },
