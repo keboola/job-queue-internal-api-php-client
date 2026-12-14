@@ -45,7 +45,7 @@
         "webmozart/assert": "^1.11"
     },
     "require-dev": {
-        "infection/infection": "^0.27",
+        "infection/infection": "^0.32",
         "keboola/coding-standard": ">=14.0",
         "phpstan/phpstan": "^2.1",
         "phpstan/phpstan-phpunit": "^2.0",
