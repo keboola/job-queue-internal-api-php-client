@@ -73,6 +73,7 @@ class Client
         int $requestTimeout = ApiClientOptions::DEFAULT_REQUEST_TIMEOUT,
         string $userAgent = self::DEFAULT_USER_AGENT,
         null|Closure|HandlerStack $requestHandler = null,
+        ?RequestAuthenticatorInterface $requestAuthenticator = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
 
@@ -81,13 +82,14 @@ class Client
             $internalQueueToken,
             $storageApiToken,
             $applicationToken,
+            $requestAuthenticator,
         );
 
         assert($internalQueueApiUrl !== '');
 
         $this->apiClient = new ApiClient(
             $internalQueueApiUrl,
-            $this->createAuthenticator($internalQueueToken, $storageApiToken, $applicationToken),
+            $this->createAuthenticator($internalQueueToken, $storageApiToken, $applicationToken, $requestAuthenticator),
             new ApiClientOptions(
                 userAgent: $userAgent,
                 backoffMaxTries: $backoffMaxTries,
@@ -105,6 +107,7 @@ class Client
         ?string $internalQueueToken,
         ?string $storageApiToken,
         ?string $applicationToken,
+        ?RequestAuthenticatorInterface $requestAuthenticator = null,
     ): void {
         $validator = Validation::createValidator();
         $errors = $validator->validate($internalQueueApiUrl, [new Url()]);
@@ -114,6 +117,9 @@ class Client
             fn(?string $token) => $token !== null,
         );
 
+        if ($requestAuthenticator !== null && count($providedTokens) > 0) {
+            throw new ClientException('Cannot combine a request authenticator with an authentication token');
+        }
         if (count($providedTokens) > 1) {
             throw new ClientException('More than one authentication token provided');
         }
@@ -749,7 +755,14 @@ class Client
         ?string $internalQueueToken,
         ?string $storageApiToken,
         ?string $applicationToken,
+        ?RequestAuthenticatorInterface $requestAuthenticator = null,
     ): RequestAuthenticatorInterface {
+        // An explicit authenticator (e.g. built from the caller's StorageApiToken via
+        // StorageApiToken::createRequestAuthenticator() for bearer pass-on) wins over the
+        // token-string authenticators.
+        if ($requestAuthenticator !== null) {
+            return $requestAuthenticator;
+        }
         if ($internalQueueToken !== null) {
             assert($internalQueueToken !== '');
             return new InternalApiTokenAuthenticator($internalQueueToken);

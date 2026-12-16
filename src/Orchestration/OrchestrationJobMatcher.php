@@ -22,20 +22,41 @@ class OrchestrationJobMatcher
      * @param Client<PlainJobInterface> $internalClient
      */
     public function __construct(
-        private readonly Client $internalClient,
+        private Client $internalClient,
         private readonly StorageClientPlainFactory $storageClientFactory,
     ) {
     }
 
+    /**
+     * Returns a copy of this matcher using the given internal API client (e.g. a per-request
+     * client passing the caller's credential on, AuthZ 2.5) instead of the default one.
+     *
+     * @param Client<PlainJobInterface> $internalClient
+     */
+    public function withClient(Client $internalClient): self
+    {
+        $clone = clone $this;
+        $clone->internalClient = $internalClient;
+        return $clone;
+    }
+
+    /**
+     * @param AuthType $authType How $token was authenticated: STORAGE_TOKEN (legacy, sent as
+     *     X-StorageApi-Token) or BEARER (sent as Authorization: Bearer + X-KBC-ProjectId).
+     * @param non-empty-string|null $projectId Project the bearer is verified in (sent as
+     *     X-KBC-ProjectId when $authType is BEARER).
+     */
     public function matchTaskJobsForOrchestrationJob(
         string $jobId,
         #[SensitiveParameter] string $token,
+        AuthType $authType = AuthType::STORAGE_TOKEN,
+        ?string $projectId = null,
     ): OrchestrationJobMatcherResults {
         $job = $this->internalClient->getJob($jobId);
         $childJobs = $this->getOrchestrationTaskJobs($job);
         $configuration = $this->getCurrentOrchestrationConfiguration(
             $job,
-            $this->createComponentsApi($token, $job->getBranchId()),
+            $this->createComponentsApi($token, $job->getBranchId(), $authType, $projectId),
         );
         $this->validateInputs($job, $configuration);
         $matchedTasks = [];
@@ -128,14 +149,18 @@ class OrchestrationJobMatcher
     private function createComponentsApi(
         #[SensitiveParameter] string $token,
         ?string $branchId,
+        AuthType $authType = AuthType::STORAGE_TOKEN,
+        ?string $projectId = null,
     ): Components {
+        $clientOptions = (new ClientOptions())
+            ->setBranchId($branchId)
+            ->setToken($token)
+            ->setAuthType($authType);
+        if ($projectId !== null) {
+            $clientOptions->setProjectId((int) $projectId);
+        }
         return new Components(
-            $this->storageClientFactory->createClientWrapper(
-                (new ClientOptions())
-                    ->setBranchId($branchId)
-                    ->setToken($token)
-                    ->setAuthType(AuthType::STORAGE_TOKEN),
-            )->getBranchClient(),
+            $this->storageClientFactory->createClientWrapper($clientOptions)->getBranchClient(),
         );
     }
 }

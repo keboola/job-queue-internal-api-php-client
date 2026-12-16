@@ -29,6 +29,8 @@ class PlainJob implements JsonSerializable, PlainJobInterface
      *     projectName?: string|null,
      *     tokenId: string,
      *     tokenDescription?: string|null,
+     *     creator?: array{kind: string, id: string, patName: string|null,
+     *         person: array{id: int, name: string, email: string}}|null,
      *     '#tokenString': string,
      *     componentId: string,
      *     configId?: string|int|null,
@@ -215,6 +217,12 @@ class PlainJob implements JsonSerializable, PlainJobInterface
     public function getTokenDescription(): string
     {
         return $this->data['tokenDescription'] ?? '';
+    }
+
+    public function getCreator(): ?array
+    {
+        $creator = $this->data['creator'] ?? null;
+        return is_array($creator) ? $creator : null;
     }
 
     public function getParentRunId(): string

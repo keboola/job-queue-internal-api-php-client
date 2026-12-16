@@ -268,6 +268,24 @@ class FullJobDefinition extends NewJobDefinition
                     ->defaultNull()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
+                ->arrayNode('creator')
+                    ->info('Credential of the person who created the job (AuthZ 2.5): the callingCredential ' .
+                        'block of Connection tokens/verify for bearer callers.')
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
+                    ->children()
+                        ->enumNode('kind')->values(['session', 'pat', 'token'])->isRequired()->end()
+                        ->scalarNode('id')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('patName')->defaultNull()->end()
+                        ->arrayNode('person')
+                            ->isRequired()
+                            ->children()
+                                ->integerNode('id')->isRequired()->end()
+                                ->scalarNode('name')->isRequired()->cannotBeEmpty()->end()
+                                ->scalarNode('email')->isRequired()->cannotBeEmpty()->end()
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
             ->end();
         // @formatter:on
 

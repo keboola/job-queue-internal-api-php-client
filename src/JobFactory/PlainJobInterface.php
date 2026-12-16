@@ -116,6 +116,15 @@ interface PlainJobInterface
     public function getTokenString(): string;
     public function getTokenId(): string;
     public function getTokenDescription(): string;
+
+    /**
+     * The credential of the person who created the job (AuthZ 2.5, DMD-3524): for a bearer
+     * caller the `callingCredential` block of Connection's tokens/verify response.
+     *
+     * @return array{kind: string, id: string, patName: string|null,
+     *     person: array{id: int, name: string, email: string}}|null
+     */
+    public function getCreator(): ?array;
     public function getParentRunId(): string;
     public function getRunId(): string;
     public function isFinished(): bool;
