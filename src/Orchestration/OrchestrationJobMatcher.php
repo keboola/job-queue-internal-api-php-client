@@ -41,7 +41,14 @@ class OrchestrationJobMatcher
         AuthType $authType = AuthType::STORAGE_TOKEN,
         ?string $projectId = null,
     ): OrchestrationJobMatcherResults {
-        $job = $this->internalClient->getJob($jobId);
+        try {
+            $job = $this->internalClient->getJob($jobId);
+        } catch (ClientException $e) {
+            if ($e->getCode() === 404) {
+                throw new ClientException(sprintf('Job "%s" not found', $jobId), 404, $e);
+            }
+            throw $e;
+        }
         // The internal client is not scoped to the caller's project, so the job has to be checked here;
         // a job of another project is answered like a missing one.
         if ($projectId !== null && $job->getProjectId() !== $projectId) {
