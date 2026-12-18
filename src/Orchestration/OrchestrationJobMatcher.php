@@ -22,22 +22,9 @@ class OrchestrationJobMatcher
      * @param Client<PlainJobInterface> $internalClient
      */
     public function __construct(
-        private Client $internalClient,
+        private readonly Client $internalClient,
         private readonly StorageClientPlainFactory $storageClientFactory,
     ) {
-    }
-
-    /**
-     * Returns a copy of this matcher using the given internal API client (e.g. a per-request
-     * client passing the caller's credential on, AuthZ 2.5) instead of the default one.
-     *
-     * @param Client<PlainJobInterface> $internalClient
-     */
-    public function withClient(Client $internalClient): self
-    {
-        $clone = clone $this;
-        $clone->internalClient = $internalClient;
-        return $clone;
     }
 
     /**
