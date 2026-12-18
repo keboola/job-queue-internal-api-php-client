@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\Orchestration;
 
 use Keboola\JobQueueInternalClient\Client;
+use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\OrchestrationJobMatcherValidationException;
 use Keboola\JobQueueInternalClient\JobFactory;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
@@ -30,8 +31,9 @@ class OrchestrationJobMatcher
     /**
      * @param AuthType $authType How $token was authenticated: STORAGE_TOKEN (legacy, sent as
      *     X-StorageApi-Token) or BEARER (sent as Authorization: Bearer + X-KBC-ProjectId).
-     * @param non-empty-string|null $projectId Project the bearer is verified in (sent as
-     *     X-KBC-ProjectId when $authType is BEARER).
+     * @param non-empty-string|null $projectId Project of the caller: the job must belong to it, and it is
+     *     sent as X-KBC-ProjectId when $authType is BEARER.
+     * @throws ClientException With code 404 when the job belongs to another project.
      */
     public function matchTaskJobsForOrchestrationJob(
         string $jobId,
@@ -40,6 +42,11 @@ class OrchestrationJobMatcher
         ?string $projectId = null,
     ): OrchestrationJobMatcherResults {
         $job = $this->internalClient->getJob($jobId);
+        // The internal client is not scoped to the caller's project, so the job has to be checked here;
+        // a job of another project is answered like a missing one.
+        if ($projectId !== null && $job->getProjectId() !== $projectId) {
+            throw new ClientException(sprintf('Job "%s" not found', $jobId), 404);
+        }
         $childJobs = $this->getOrchestrationTaskJobs($job);
         $configuration = $this->getCurrentOrchestrationConfiguration(
             $job,
