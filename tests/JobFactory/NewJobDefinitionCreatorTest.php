@@ -21,35 +21,35 @@ class NewJobDefinitionCreatorTest extends TestCase
         ];
     }
 
-    public function testCreatorWithPerson(): void
+    public function testPersonCreator(): void
     {
-        $creator = [
-            'kind' => 'pat',
-            'id' => 'pat-1',
-            'patName' => 'ci-deploy',
-            'person' => ['id' => 124, 'name' => 'John Doe', 'email' => 'john.doe@keboola.com'],
-        ];
+        $creator = ['type' => 'pat', 'id' => 'pat-1', 'name' => 'john.doe@keboola.com', 'adminId' => 124];
 
         $processed = (new NewJobDefinition())->processData(self::jobWithCreator($creator));
 
         self::assertSame($creator, $processed['creator']);
     }
 
-    public function testStorageTokenCreatorWithoutPerson(): void
+    public function testTokenCreatorWithoutAdminKeepsAllFourKeys(): void
     {
-        $processed = (new NewJobDefinition())->processData(
-            self::jobWithCreator(['kind' => 'token', 'id' => '4321', 'patName' => null, 'person' => null]),
+        $withNull = (new NewJobDefinition())->processData(
+            self::jobWithCreator(['type' => 'token', 'id' => '4321', 'name' => 'My token', 'adminId' => null]),
+        );
+        $withoutKey = (new NewJobDefinition())->processData(
+            self::jobWithCreator(['type' => 'token', 'id' => '4321', 'name' => 'My token']),
         );
 
-        self::assertSame(['kind' => 'token', 'id' => '4321', 'patName' => null], $processed['creator']);
+        $expected = ['type' => 'token', 'id' => '4321', 'name' => 'My token', 'adminId' => null];
+        self::assertSame($expected, $withNull['creator']);
+        self::assertSame($expected, $withoutKey['creator']);
     }
 
-    public function testPersonStillRequiresItsFields(): void
+    public function testUnknownTypeIsRejected(): void
     {
         $this->expectException(InvalidConfigurationException::class);
 
         (new NewJobDefinition())->processData(
-            self::jobWithCreator(['kind' => 'session', 'id' => 'sess-1', 'person' => ['id' => 124]]),
+            self::jobWithCreator(['type' => 'kind', 'id' => 'x', 'name' => 'x', 'adminId' => null]),
         );
     }
 }

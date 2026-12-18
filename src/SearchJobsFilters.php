@@ -25,8 +25,8 @@ class SearchJobsFilters
         public ?array $tokenId = null,
         /** @var non-empty-array<non-empty-string> */
         public ?array $tokenDescription = null,
-        /** @var non-empty-array<non-empty-string> Person ids of the job creators (AuthZ 2.5, DMD-3524). */
-        public ?array $creatorPersonId = null,
+        /** @var non-empty-array<non-empty-string> Admin ids of the job creators (AuthZ 2.5, DMD-3524). */
+        public ?array $creatorAdminId = null,
         /** @var non-empty-array<non-empty-string> */
         public ?array $componentId = null,
         /** @var non-empty-array<non-empty-string> */
