@@ -54,6 +54,11 @@ class FullJobDefinition extends NewJobDefinition
                     ->isRequired()->cannotBeEmpty()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
+                ->scalarNode('creatorTokenId')
+                    ->info('Id of the token that created the job token (Storage verify `creatorToken`); ' .
+                        'lets the job queue link a child job created with an execution token to its parent.')
+                    ->beforeNormalization()->always($this->getStringNormalizer())->end()
+                ->end()
                 ->scalarNode('tokenDescription')
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
