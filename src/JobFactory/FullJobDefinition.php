@@ -63,8 +63,18 @@ class FullJobDefinition extends NewJobDefinition
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
                 ->scalarNode('#tokenString')
-                    ->isRequired()->cannotBeEmpty()
+                    ->info('Encrypted Storage token of the job; absent when the token source is `minted`.')
+                    ->cannotBeEmpty()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
+                ->end()
+                ->integerNode('jobAuthorityId')
+                    ->info('Id of the job authority in Connection; set when the job has one.')
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
+                ->end()
+                ->enumNode('tokenSource')
+                    ->info('Where the Storage token of the job comes from; set together with jobAuthorityId.')
+                    ->values(['stored', 'minted'])
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
                 ->end()
                 ->scalarNode('componentId')
                     ->cannotBeEmpty()->isRequired()
@@ -295,6 +305,20 @@ class FullJobDefinition extends NewJobDefinition
                     && isset($v['delay']);
             })
             ->thenInvalid('delayedStartTime and delay cannot be set simultaneously');
+
+        $rootNode->validate()
+            ->ifTrue(function ($v) {
+                assert(is_array($v));
+                return !isset($v['#tokenString']) && ($v['tokenSource'] ?? null) !== 'minted';
+            })
+            ->thenInvalid('"#tokenString" is required unless the token source is "minted"');
+
+        $rootNode->validate()
+            ->ifTrue(function ($v) {
+                assert(is_array($v));
+                return isset($v['jobAuthorityId']) !== isset($v['tokenSource']);
+            })
+            ->thenInvalid('"jobAuthorityId" and "tokenSource" must be set together');
 
         return $rootNode;
     }

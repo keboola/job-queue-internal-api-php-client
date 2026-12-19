@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient;
 
 use Keboola\JobQueueInternalClient\Exception\ClientException;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityRefusedException;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityResult;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityUnavailableException;
 use Keboola\JobQueueInternalClient\JobFactory\Behavior;
 use Keboola\JobQueueInternalClient\JobFactory\FullJobDefinition;
 use Keboola\JobQueueInternalClient\JobFactory\Job;
@@ -25,6 +29,7 @@ class NewJobFactory extends JobFactory
         private readonly StorageClientPlainFactory $storageClientFactory,
         private readonly JobRuntimeResolver $jobRuntimeResolver,
         private readonly JobObjectEncryptor $objectEncryptor,
+        private readonly ?JobAuthorityClient $jobAuthorityClient = null,
     ) {
     }
 
@@ -110,6 +115,17 @@ class NewJobFactory extends JobFactory
             $jobData['creatorTokenId'] = (string) $creatorToken['id'];
         }
 
+        // The write comes last, so a job that fails validation above leaves no authority behind. A minted job stores
+        // no token: the token it was created with only served the checks above.
+        $authority = $this->writeJobAuthority($data, (string) $jobId, (int) $token->getProjectId());
+        if ($authority->hasAuthority) {
+            $jobData['jobAuthorityId'] = $authority->id;
+            $jobData['tokenSource'] = $authority->tokenSource;
+            if ($authority->isMinted()) {
+                unset($jobData['#tokenString']);
+            }
+        }
+
         $data = $this->objectEncryptor->encrypt(
             $jobData,
             (string) $data['componentId'],
@@ -121,5 +137,30 @@ class NewJobFactory extends JobFactory
         $data = $this->validateJobData($data, FullJobDefinition::class);
         assert(isset($data['id']) && isset($data['mode']) && isset($data['isFinished']));
         return new Job($this->objectEncryptor, $this->storageClientFactory, $data);
+    }
+
+    /**
+     * A child of a job with an authority is proven by the parent authority id; any other job by the credential it is
+     * created with. With the switch off (no client) no job has an authority.
+     *
+     * @param array<mixed> $data validated NewJobDefinition data
+     * @throws JobAuthorityRefusedException
+     * @throws JobAuthorityUnavailableException
+     */
+    private function writeJobAuthority(array $data, string $jobId, int $projectId): JobAuthorityResult
+    {
+        if ($this->jobAuthorityClient === null) {
+            return JobAuthorityResult::none();
+        }
+        $parentId = $data['parentJobAuthorityId'] ?? null;
+        $parentJobAuthorityId = is_int($parentId) ? $parentId : null;
+        $credential = $data['#tokenString'] ?? null;
+
+        return $this->jobAuthorityClient->write(
+            $projectId,
+            $jobId,
+            $parentJobAuthorityId === null && is_string($credential) ? $credential : null,
+            $parentJobAuthorityId,
+        );
     }
 }

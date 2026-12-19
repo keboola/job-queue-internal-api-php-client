@@ -30,7 +30,9 @@ class PlainJob implements JsonSerializable, PlainJobInterface
      *     tokenId: string,
      *     tokenDescription?: string|null,
      *     creator?: array{type: string, id: string, name: string, adminId: int|null}|null,
-     *     '#tokenString': string,
+     *     '#tokenString'?: string,
+     *     jobAuthorityId?: int|string|null,
+     *     tokenSource?: 'stored'|'minted'|null,
      *     componentId: string,
      *     configId?: string|int|null,
      *     mode: string,
@@ -203,9 +205,25 @@ class PlainJob implements JsonSerializable, PlainJobInterface
         return $this->data['tag'] ?? null;
     }
 
+    /**
+     * Empty for a job whose token source is `minted`: such a job stores no token.
+     */
     public function getTokenString(): string
     {
-        return $this->data['#tokenString'];
+        return $this->data['#tokenString'] ?? '';
+    }
+
+    public function getJobAuthorityId(): ?int
+    {
+        return isset($this->data['jobAuthorityId']) ? (int) $this->data['jobAuthorityId'] : null;
+    }
+
+    /**
+     * `stored` or `minted` for a job with a job authority, null for a job without one (it stores its token).
+     */
+    public function getTokenSource(): ?string
+    {
+        return $this->data['tokenSource'] ?? null;
     }
 
     public function getTokenId(): string

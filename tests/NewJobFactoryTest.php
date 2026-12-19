@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace Keboola\JobQueueInternalClient\Tests;
 
+use ArrayObject;
 use Generator;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
 use Keboola\JobQueueInternalClient\Exception\ClientException;
+use Keboola\JobQueueInternalClient\Exception\MintedJobTokenException;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityUnavailableException;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\JobFactory\JobType;
@@ -20,6 +28,8 @@ use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
 use Keboola\StorageApiBranch\StorageApiToken;
+use Psr\Http\Message\RequestInterface;
+use Psr\Log\NullLogger;
 
 class NewJobFactoryTest extends BaseTest
 {
@@ -126,6 +136,126 @@ class NewJobFactoryTest extends BaseTest
         self::assertNull($job->getOrchestrationTaskId());
         self::assertNull($job->getOnlyOrchestrationTaskIds());
         self::assertNull($job->getPreviousJobId());
+        // the job authority switch is off: no authority, the token is stored
+        self::assertNull($job->getJobAuthorityId());
+        self::assertNull($job->getTokenSource());
+    }
+
+    /**
+     * @param ArrayObject<int, array> $history
+     */
+    private static function requestOf(ArrayObject $history, int $index): RequestInterface
+    {
+        $request = $history[$index]['request'] ?? null;
+        self::assertInstanceOf(RequestInterface::class, $request);
+
+        return $request;
+    }
+
+    /**
+     * @param list<Response> $responses
+     * @param ArrayObject<int, array> $history
+     */
+    private function getJobFactoryWithJobAuthority(array $responses, ArrayObject $history): NewJobFactory
+    {
+        $storageClientFactory = new StorageClientPlainFactory(new ClientOptions(
+            self::getRequiredEnv('TEST_STORAGE_API_URL'),
+        ));
+        $tokenPath = (string) tempnam(sys_get_temp_dir(), 'k8s-token');
+        file_put_contents($tokenPath, 'projected-token');
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $stack->push(Middleware::history($history));
+
+        return new NewJobFactory(
+            $storageClientFactory,
+            new JobRuntimeResolver($storageClientFactory),
+            new JobObjectEncryptor(ObjectEncryptorFactory::getEncryptor($this->getEncryptorOptions())),
+            new JobAuthorityClient('http://connection.local', $tokenPath, new NullLogger(), 1.0, 1.0, 0, 0, $stack),
+        );
+    }
+
+    public function testCreateNewJobWithStoredJobAuthorityKeepsTheToken(): void
+    {
+        $history = new ArrayObject();
+        $factory = $this->getJobFactoryWithJobAuthority([
+            new Response(200, [], (string) json_encode(['authority' => true, 'id' => 42, 'tokenSource' => 'stored'])),
+        ], $history);
+
+        $job = $factory->createNewJob([
+            '#tokenString' => self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),
+            'componentId' => 'keboola.runner-config-test',
+            'mode' => 'run',
+        ]);
+
+        self::assertSame(42, $job->getJobAuthorityId());
+        self::assertSame('stored', $job->getTokenSource());
+        self::assertSame(self::getRequiredEnv('TEST_STORAGE_API_TOKEN'), $job->getTokenDecrypted());
+        $body = json_decode((string) self::requestOf($history, 0)->getBody(), true);
+        self::assertIsArray($body);
+        self::assertSame($job->getId(), $body['jobId']);
+        self::assertSame(self::$projectId, (string) (is_scalar($body['projectId']) ? $body['projectId'] : ''));
+        self::assertSame(
+            'Bearer ' . self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),
+            self::requestOf($history, 0)->getHeaderLine('X-Subject-Token'),
+        );
+    }
+
+    public function testCreateNewJobWithMintedJobAuthorityStoresNoToken(): void
+    {
+        $history = new ArrayObject();
+        $factory = $this->getJobFactoryWithJobAuthority([
+            new Response(200, [], (string) json_encode(['authority' => true, 'id' => 43, 'tokenSource' => 'minted'])),
+        ], $history);
+
+        $job = $factory->createNewJob([
+            '#tokenString' => self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),
+            'componentId' => 'keboola.runner-config-test',
+            'mode' => 'run',
+            'parentJobAuthorityId' => 42,
+        ]);
+
+        self::assertSame(43, $job->getJobAuthorityId());
+        self::assertSame('minted', $job->getTokenSource());
+        self::assertSame('', $job->getTokenString());
+        self::assertArrayNotHasKey('#tokenString', $job->jsonSerialize());
+        self::assertFalse(self::requestOf($history, 0)->hasHeader('X-Subject-Token'));
+        $body = json_decode((string) self::requestOf($history, 0)->getBody(), true);
+        self::assertIsArray($body);
+        self::assertSame(42, $body['parentJobAuthorityId']);
+
+        $this->expectException(MintedJobTokenException::class);
+        $job->getTokenDecrypted();
+    }
+
+    public function testCreateNewJobWithoutJobAuthorityForAPlainToken(): void
+    {
+        $history = new ArrayObject();
+        $factory = $this->getJobFactoryWithJobAuthority([
+            new Response(200, [], (string) json_encode(['authority' => false, 'id' => null, 'tokenSource' => null])),
+        ], $history);
+
+        $job = $factory->createNewJob([
+            '#tokenString' => self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),
+            'componentId' => 'keboola.runner-config-test',
+            'mode' => 'run',
+        ]);
+
+        self::assertNull($job->getJobAuthorityId());
+        self::assertNull($job->getTokenSource());
+        self::assertSame(self::getRequiredEnv('TEST_STORAGE_API_TOKEN'), $job->getTokenDecrypted());
+    }
+
+    public function testCreateNewJobFailsWhenTheJobAuthorityCannotBeWritten(): void
+    {
+        $history = new ArrayObject();
+        $factory = $this->getJobFactoryWithJobAuthority([new Response(503)], $history);
+
+        $this->expectException(JobAuthorityUnavailableException::class);
+        $factory->createNewJob([
+            '#tokenString' => self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),
+            'componentId' => 'keboola.runner-config-test',
+            'mode' => 'run',
+        ]);
     }
 
     public function testCreateNewJobNormalize(): void
