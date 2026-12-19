@@ -114,7 +114,8 @@ class JobAuthorityClient
 
     /**
      * Writes the authority of a job: the creating credential is the proof of a top-level job, the parent authority
-     * id is the proof of a child. Exactly one of them is given.
+     * id is the proof of a child. Exactly one of them is given. Every write carries the branch type of the
+     * job: Connection grants the privileged token of a default branch job from this stored value only.
      *
      * @throws JobAuthorityRefusedException
      * @throws JobAuthorityUnavailableException
@@ -124,6 +125,7 @@ class JobAuthorityClient
         string $jobId,
         #[SensitiveParameter] ?string $subjectToken,
         ?int $parentJobAuthorityId,
+        bool $defaultBranchJob,
     ): JobAuthorityResult {
         if (($subjectToken === null) === ($parentJobAuthorityId === null)) {
             throw new JobAuthorityRefusedException(
@@ -131,7 +133,7 @@ class JobAuthorityClient
                 400,
             );
         }
-        $body = ['projectId' => $projectId, 'jobId' => $jobId];
+        $body = ['projectId' => $projectId, 'jobId' => $jobId, 'defaultBranchJob' => $defaultBranchJob];
         $headers = [];
         if ($parentJobAuthorityId !== null) {
             $body['parentJobAuthorityId'] = $parentJobAuthorityId;

@@ -74,7 +74,7 @@ class JobAuthorityClientTest extends TestCase
     {
         $client = $this->createClient([self::json(200, ['authority' => true, 'id' => 42, 'tokenSource' => 'stored'])]);
 
-        $result = $client->write(123, '1234567890', 'caller-credential', null);
+        $result = $client->write(123, '1234567890', 'caller-credential', null, false);
 
         self::assertTrue($result->hasAuthority);
         self::assertSame(42, $result->id);
@@ -85,7 +85,7 @@ class JobAuthorityClientTest extends TestCase
         self::assertSame('Bearer projected-token', $request->getHeaderLine('X-Kubernetes-Authorization'));
         self::assertSame('Bearer caller-credential', $request->getHeaderLine('X-Subject-Token'));
         self::assertSame(
-            ['projectId' => 123, 'jobId' => '1234567890'],
+            ['projectId' => 123, 'jobId' => '1234567890', 'defaultBranchJob' => false],
             json_decode((string) $request->getBody(), true),
         );
     }
@@ -94,15 +94,32 @@ class JobAuthorityClientTest extends TestCase
     {
         $client = $this->createClient([self::json(200, ['authority' => true, 'id' => 43, 'tokenSource' => 'minted'])]);
 
-        $result = $client->write(123, '1234567891', null, 42);
+        $result = $client->write(123, '1234567891', null, 42, false);
 
         self::assertTrue($result->isMinted());
         $request = $this->request(0);
         self::assertFalse($request->hasHeader('X-Subject-Token'));
         self::assertSame(
-            ['projectId' => 123, 'jobId' => '1234567891', 'parentJobAuthorityId' => 42],
+            ['projectId' => 123, 'jobId' => '1234567891', 'defaultBranchJob' => false, 'parentJobAuthorityId' => 42],
             json_decode((string) $request->getBody(), true),
         );
+    }
+
+    public function testWriteSendsTheBranchTypeOfTheJob(): void
+    {
+        $client = $this->createClient([
+            self::json(200, ['authority' => true, 'id' => 44, 'tokenSource' => 'minted']),
+            self::json(200, ['authority' => true, 'id' => 45, 'tokenSource' => 'minted']),
+        ]);
+
+        $client->write(123, '1234567892', 'caller-credential', null, true);
+        $client->write(123, '1234567893', null, 44, true);
+
+        foreach ([0, 1] as $index) {
+            $body = json_decode((string) $this->request($index)->getBody(), true);
+            self::assertIsArray($body);
+            self::assertTrue($body['defaultBranchJob']);
+        }
     }
 
     public function testWriteWithoutAuthorityForPlainToken(): void
@@ -111,7 +128,7 @@ class JobAuthorityClientTest extends TestCase
             self::json(200, ['authority' => false, 'id' => null, 'tokenSource' => null]),
         ]);
 
-        $result = $client->write(123, '1', 'plain-storage-token', null);
+        $result = $client->write(123, '1', 'plain-storage-token', null, false);
 
         self::assertFalse($result->hasAuthority);
         self::assertNull($result->id);
@@ -123,7 +140,7 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([]);
 
         $this->expectException(JobAuthorityRefusedException::class);
-        $client->write(123, '1', 'credential', 42);
+        $client->write(123, '1', 'credential', 42, false);
     }
 
     public function testWriteRetriesA5xxAndSucceeds(): void
@@ -133,7 +150,7 @@ class JobAuthorityClientTest extends TestCase
             self::json(200, ['authority' => true, 'id' => 7, 'tokenSource' => 'stored']),
         ]);
 
-        self::assertSame(7, $client->write(123, '1', 'credential', null)->id);
+        self::assertSame(7, $client->write(123, '1', 'credential', null, false)->id);
         self::assertCount(2, $this->history);
     }
 
@@ -142,7 +159,7 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([new Response(500), new Response(502), new Response(503)]);
 
         try {
-            $client->write(123, '1', 'credential', null);
+            $client->write(123, '1', 'credential', null, false);
             self::fail('The write must fail.');
         } catch (JobAuthorityUnavailableException $e) {
             self::assertStringContainsString('503', $e->getMessage());
@@ -158,7 +175,7 @@ class JobAuthorityClientTest extends TestCase
         ]);
 
         try {
-            $client->write(123, '1', 'credential', null);
+            $client->write(123, '1', 'credential', null, false);
             self::fail('The write must be refused.');
         } catch (JobAuthorityRefusedException $e) {
             self::assertSame(401, $e->getCode());
@@ -173,7 +190,7 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([], 0);
 
         $this->expectException(JobAuthorityUnavailableException::class);
-        $client->write(123, '1', 'credential', null);
+        $client->write(123, '1', 'credential', null, false);
     }
 
     public function testStartAllowedAndRefused(): void

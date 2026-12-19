@@ -19,6 +19,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\JobFactory\JobType;
 use Keboola\JobQueueInternalClient\NewJobFactory;
 use Keboola\ObjectEncryptor\ObjectEncryptorFactory;
+use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\BranchAwareClient;
 use Keboola\StorageApi\Client;
 use Keboola\StorageApi\Components;
@@ -193,6 +194,7 @@ class NewJobFactoryTest extends BaseTest
         $body = json_decode((string) self::requestOf($history, 0)->getBody(), true);
         self::assertIsArray($body);
         self::assertSame($job->getId(), $body['jobId']);
+        self::assertSame($job->getBranchType() === BranchType::DEFAULT, $body['defaultBranchJob']);
         self::assertSame(self::$projectId, (string) (is_scalar($body['projectId']) ? $body['projectId'] : ''));
         self::assertSame(
             'Bearer ' . self::getRequiredEnv('TEST_STORAGE_API_TOKEN'),

@@ -117,7 +117,12 @@ class NewJobFactory extends JobFactory
 
         // The write comes last, so a job that fails validation above leaves no authority behind. A minted job stores
         // no token: the token it was created with only served the checks above.
-        $authority = $this->writeJobAuthority($data, (string) $jobId, (int) $token->getProjectId());
+        $authority = $this->writeJobAuthority(
+            $data,
+            (string) $jobId,
+            (int) $token->getProjectId(),
+            BranchType::from($jobData['branchType']) === BranchType::DEFAULT,
+        );
         if ($authority->hasAuthority) {
             $jobData['jobAuthorityId'] = $authority->id;
             $jobData['tokenSource'] = $authority->tokenSource;
@@ -147,8 +152,12 @@ class NewJobFactory extends JobFactory
      * @throws JobAuthorityRefusedException
      * @throws JobAuthorityUnavailableException
      */
-    private function writeJobAuthority(array $data, string $jobId, int $projectId): JobAuthorityResult
-    {
+    private function writeJobAuthority(
+        array $data,
+        string $jobId,
+        int $projectId,
+        bool $defaultBranchJob,
+    ): JobAuthorityResult {
         if ($this->jobAuthorityClient === null) {
             return JobAuthorityResult::none();
         }
@@ -161,6 +170,7 @@ class NewJobFactory extends JobFactory
             $jobId,
             $parentJobAuthorityId === null && is_string($credential) ? $credential : null,
             $parentJobAuthorityId,
+            $defaultBranchJob,
         );
     }
 }
