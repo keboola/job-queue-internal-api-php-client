@@ -243,7 +243,15 @@ class JobAuthorityClientTest extends TestCase
         self::assertNull(JobAuthorityClient::createIfConfigured('', null, $logger, 1.0, 1.0, 0, 0));
         self::assertInstanceOf(
             JobAuthorityClient::class,
-            JobAuthorityClient::createIfConfigured('http://connection.local', $this->tokenPath, $logger, 1.0, 1.0, 0, 0),
+            JobAuthorityClient::createIfConfigured(
+                'http://connection.local',
+                $this->tokenPath,
+                $logger,
+                1.0,
+                1.0,
+                0,
+                0,
+            ),
         );
 
         $this->expectException(JobAuthorityUnavailableException::class);
