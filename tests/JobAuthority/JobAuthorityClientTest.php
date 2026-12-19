@@ -235,6 +235,22 @@ class JobAuthorityClientTest extends TestCase
         );
     }
 
+    public function testCreateIfConfiguredExistsOnlyWithAUrl(): void
+    {
+        $logger = new NullLogger();
+
+        self::assertNull(JobAuthorityClient::createIfConfigured(null, null, $logger, 1.0, 1.0, 0, 0));
+        self::assertNull(JobAuthorityClient::createIfConfigured('', null, $logger, 1.0, 1.0, 0, 0));
+        self::assertInstanceOf(
+            JobAuthorityClient::class,
+            JobAuthorityClient::createIfConfigured('http://connection.local', $this->tokenPath, $logger, 1.0, 1.0, 0, 0),
+        );
+
+        $this->expectException(JobAuthorityUnavailableException::class);
+        $this->expectExceptionMessage('CONNECTION_K8S_TOKEN_PATH');
+        JobAuthorityClient::createIfConfigured('http://connection.local', null, $logger, 1.0, 1.0, 0, 0);
+    }
+
     public function testCreateIfEnabledIsNullWhenOffAndFailsWithTheNameWhenOnWithoutUrl(): void
     {
         self::assertNull(JobAuthorityClient::createIfEnabled(false, null, null, new NullLogger(), 1.0, 1.0, 0, 0));

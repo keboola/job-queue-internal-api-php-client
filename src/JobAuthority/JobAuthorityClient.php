@@ -58,6 +58,32 @@ class JobAuthorityClient
     }
 
     /**
+     * For the holder of started jobs: a job whose token source is `minted` must reach Connection to start, end and
+     * register its pod even after the write switch was turned off, so the client exists whenever the Connection URL
+     * is configured. Returns null when it is not; a URL without the projected token path fails with its name.
+     */
+    public static function createIfConfigured(
+        ?string $connectionInternalUrl,
+        ?string $kubernetesTokenPath,
+        LoggerInterface $logger,
+        float $timeoutSeconds,
+        float $connectTimeoutSeconds,
+        int $maxRetries,
+        int $retryDelayMicroseconds,
+    ): ?self {
+        return self::createIfEnabled(
+            trim((string) $connectionInternalUrl) !== '',
+            $connectionInternalUrl,
+            $kubernetesTokenPath,
+            $logger,
+            $timeoutSeconds,
+            $connectTimeoutSeconds,
+            $maxRetries,
+            $retryDelayMicroseconds,
+        );
+    }
+
+    /**
      * Returns null when the switch is off, so the job creation path is the one without the call. A missing value the
      * switched-on client needs fails with its name.
      */
