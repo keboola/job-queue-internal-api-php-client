@@ -53,6 +53,28 @@ class FullJobDefinitionTest extends BaseTest
         self::assertEquals($expectedData, $processedData);
     }
 
+    public function testValidMintedJobHasNoToken(): void
+    {
+        $data = [
+            'tokenId' => '12345',
+            'projectId' => '123',
+            'componentId' => 'keboola.test',
+            'mode' => 'run',
+            'id' => '1234',
+            'runId' => '1234',
+            'status' => JobInterface::STATUS_CREATED,
+            'desiredStatus' => JobInterface::DESIRED_STATUS_PROCESSING,
+            'jobAuthorityId' => 42,
+            'tokenSource' => 'minted',
+        ];
+
+        $result = (new FullJobDefinition())->processData($data);
+
+        self::assertArrayNotHasKey('#tokenString', $result);
+        self::assertSame(42, $result['jobAuthorityId']);
+        self::assertSame('minted', $result['tokenSource']);
+    }
+
     public function testValidJobFull(): void
     {
         $runnerId = (string) Uuid::v4();
@@ -129,7 +151,22 @@ class FullJobDefinitionTest extends BaseTest
                     'componentId' => 'keboola.test',
                     'mode' => 'run',
                 ],
-                '#The child (node|config) "\#tokenString" (at path|under) "job" must be configured.#',
+                '#"\#tokenString" is required unless the token source is "minted"#',
+            ],
+            'Job authority id without token source' => [
+                [
+                    '#tokenString' => 'token',
+                    'id' => '12345',
+                    'runId' => '12345',
+                    'tokenId' => '1234',
+                    'projectId' => '123',
+                    'status' => 'created',
+                    'configId' => '123',
+                    'componentId' => 'keboola.test',
+                    'mode' => 'run',
+                    'jobAuthorityId' => 42,
+                ],
+                '#"jobAuthorityId" and "tokenSource" must be set together#',
             ],
             'Invalid mode' => [
                 [
