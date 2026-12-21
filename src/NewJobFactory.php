@@ -103,12 +103,6 @@ class NewJobFactory extends JobFactory
             $jobData['creator'] = $creator;
         }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
-        // A token created by another token (e.g. a job's execution token) names its creator in the
-        // verify payload; the job queue uses it to match the job to a parent job's token.
-        $creatorToken = $token->getTokenInfo()['creatorToken'] ?? null;
-        if (is_array($creatorToken) && isset($creatorToken['id']) && is_scalar($creatorToken['id'])) {
-            $jobData['creatorTokenId'] = (string) $creatorToken['id'];
-        }
 
         $data = $this->objectEncryptor->encrypt(
             $jobData,
