@@ -163,4 +163,11 @@ interface PlainJobInterface
     public function getRuntimeTimezone(): ?string;
 
     public function getBranchType(): BranchType;
+
+    /**
+     * Actor that created the job; null for jobs created before the field existed.
+     *
+     * @return array{type: string, id: string, name: string, adminId: int|null}|null
+     */
+    public function getCreator(): ?array;
 }
