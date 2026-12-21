@@ -173,6 +173,18 @@ class NewJobDefinition implements ConfigurationInterface
                         ->thenInvalid('value cannot be empty string')
                     ->end()
                 ->end()
+                ->arrayNode('creator')
+                    ->info('Actor that created the job (AuthZ 2.5), in the shape of the Connection actor.')
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
+                    ->children()
+                        ->enumNode('type')->values(['session', 'pat', 'token'])->isRequired()->end()
+                        ->scalarNode('id')->isRequired()->cannotBeEmpty()->end()
+                        ->scalarNode('name')->isRequired()->end()
+                        ->integerNode('adminId')->defaultNull()
+                            ->beforeNormalization()->ifNull()->thenUnset()->end()
+                        ->end()
+                    ->end()
+                ->end()
             ->end();
         // @formatter:on
         return $rootNode;

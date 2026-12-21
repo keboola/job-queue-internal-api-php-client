@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\Orchestration;
 
 use Keboola\JobQueueInternalClient\Client;
+use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\OrchestrationJobMatcherValidationException;
 use Keboola\JobQueueInternalClient\JobFactory;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
@@ -27,15 +28,36 @@ class OrchestrationJobMatcher
     ) {
     }
 
+    /**
+     * @param AuthType $authType How $token was authenticated: STORAGE_TOKEN (legacy, sent as
+     *     X-StorageApi-Token) or BEARER (sent as Authorization: Bearer + X-KBC-ProjectId).
+     * @param non-empty-string|null $projectId Project of the caller: the job must belong to it, and it is
+     *     sent as X-KBC-ProjectId when $authType is BEARER.
+     * @throws ClientException With code 404 when the job belongs to another project.
+     */
     public function matchTaskJobsForOrchestrationJob(
         string $jobId,
         #[SensitiveParameter] string $token,
+        AuthType $authType = AuthType::STORAGE_TOKEN,
+        ?string $projectId = null,
     ): OrchestrationJobMatcherResults {
-        $job = $this->internalClient->getJob($jobId);
+        try {
+            $job = $this->internalClient->getJob($jobId);
+        } catch (ClientException $e) {
+            if ($e->getCode() === 404) {
+                throw new ClientException(sprintf('Job "%s" not found', $jobId), 404, $e);
+            }
+            throw $e;
+        }
+        // The internal client is not scoped to the caller's project, so the job has to be checked here;
+        // a job of another project is answered like a missing one.
+        if ($projectId !== null && $job->getProjectId() !== $projectId) {
+            throw new ClientException(sprintf('Job "%s" not found', $jobId), 404);
+        }
         $childJobs = $this->getOrchestrationTaskJobs($job);
         $configuration = $this->getCurrentOrchestrationConfiguration(
             $job,
-            $this->createComponentsApi($token, $job->getBranchId()),
+            $this->createComponentsApi($token, $job->getBranchId(), $authType, $projectId),
         );
         $this->validateInputs($job, $configuration);
         $matchedTasks = [];
@@ -128,14 +150,18 @@ class OrchestrationJobMatcher
     private function createComponentsApi(
         #[SensitiveParameter] string $token,
         ?string $branchId,
+        AuthType $authType = AuthType::STORAGE_TOKEN,
+        ?string $projectId = null,
     ): Components {
+        $clientOptions = (new ClientOptions())
+            ->setBranchId($branchId)
+            ->setToken($token)
+            ->setAuthType($authType);
+        if ($projectId !== null) {
+            $clientOptions->setProjectId((int) $projectId);
+        }
         return new Components(
-            $this->storageClientFactory->createClientWrapper(
-                (new ClientOptions())
-                    ->setBranchId($branchId)
-                    ->setToken($token)
-                    ->setAuthType(AuthType::STORAGE_TOKEN),
-            )->getBranchClient(),
+            $this->storageClientFactory->createClientWrapper($clientOptions)->getBranchClient(),
         );
     }
 }

@@ -95,6 +95,13 @@ class NewJobFactory extends JobFactory
             'delay' => $data['delay'] ?? null,
             'delayedStartTime' => $data['delayedStartTime'] ?? null,
         ];
+        // AuthZ 2.5 (DMD-3524): record the creator's credential when the caller provided one.
+        /** @var mixed $creator */
+        // @phpstan-ignore-next-line (the creator key is added by NewJobDefinition, not in its phpstan shape)
+        $creator = $data['creator'] ?? null;
+        if (is_array($creator) && $creator !== []) {
+            $jobData['creator'] = $creator;
+        }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
 
         $data = $this->objectEncryptor->encrypt(
