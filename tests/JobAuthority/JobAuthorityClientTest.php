@@ -283,12 +283,11 @@ class JobAuthorityClientTest extends TestCase
         }
     }
 
-    public function testEndAndPod(): void
+    public function testEnd(): void
     {
-        $client = $this->createClient([new Response(204), new Response(204)]);
+        $client = $this->createClient([new Response(204)]);
 
         $client->end(42, 123, 'finished');
-        $client->registerPod(42, 123, 'pod-uid');
 
         self::assertSame(
             '/manage/internal/auth-bridge/job-authorities/42/end',
@@ -297,10 +296,6 @@ class JobAuthorityClientTest extends TestCase
         self::assertSame(
             ['projectId' => 123, 'reason' => 'finished'],
             json_decode((string) $this->request(0)->getBody(), true),
-        );
-        self::assertSame(
-            ['projectId' => 123, 'podUid' => 'pod-uid'],
-            json_decode((string) $this->request(1)->getBody(), true),
         );
     }
 

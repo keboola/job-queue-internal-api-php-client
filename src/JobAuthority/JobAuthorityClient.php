@@ -60,7 +60,7 @@ class JobAuthorityClient
     }
 
     /**
-     * For the holder of jobs: a job with an authority must reach Connection to mint, end and register its pod even
+     * For the holder of jobs: a job with an authority must reach Connection to mint and end even
      * while the write switch is off, so the client exists whenever the Connection URL is configured. Returns null
      * when it is not; a URL without the projected token path fails with its name.
      */
@@ -217,18 +217,6 @@ class JobAuthorityClient
         $this->send('POST', sprintf('%s/%d/end', self::BASE_PATH, $jobAuthorityId), [
             'projectId' => $projectId,
             'reason' => $reason,
-        ]);
-    }
-
-    /**
-     * @throws JobAuthorityRefusedException
-     * @throws JobAuthorityUnavailableException
-     */
-    public function registerPod(int $jobAuthorityId, int $projectId, string $podUid): void
-    {
-        $this->send('POST', sprintf('%s/%d/pod', self::BASE_PATH, $jobAuthorityId), [
-            'projectId' => $projectId,
-            'podUid' => $podUid,
         ]);
     }
 
