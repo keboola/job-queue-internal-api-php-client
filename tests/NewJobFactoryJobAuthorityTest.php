@@ -56,8 +56,11 @@ class NewJobFactoryJobAuthorityTest extends TestCase
     /**
      * @param list<Response>|null $responses null for the write switch off
      */
-    private function createFactory(?array $responses, bool $forwardTokenStep = false): NewJobFactory
-    {
+    private function createFactory(
+        ?array $responses,
+        bool $forwardTokenStep = false,
+        string $executor = 'k8sContainers',
+    ): NewJobFactory {
         $token = $this->createMock(StorageApiToken::class);
         $token->method('getProjectId')->willReturn('123');
         $token->method('getTokenId')->willReturn('456');
@@ -72,7 +75,12 @@ class NewJobFactoryJobAuthorityTest extends TestCase
 
         $resolver = $this->createMock(JobRuntimeResolver::class);
         $resolver->method('resolveJobData')->willReturnCallback(
-            fn(array $jobData) => ['branchType' => 'default', 'branchId' => '1', 'type' => 'standard'] + $jobData,
+            fn(array $jobData) => [
+                'branchType' => 'default',
+                'branchId' => '1',
+                'type' => 'standard',
+                'executor' => $executor,
+            ] + $jobData,
         );
         $resolver->method('hasForwardToken')->willReturn($forwardTokenStep);
 
@@ -177,6 +185,17 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         self::assertIsArray($body);
         self::assertTrue($body['forwardTokenStep']);
         self::assertStoresNoToken($job);
+    }
+
+    public function testADindJobAsksForNoForwardTokenStep(): void
+    {
+        $job = $this->createFactory([self::written(true, 45, 'stored')], true, 'dind')
+            ->createNewJob(self::JOB_DATA);
+
+        $body = json_decode((string) $this->request()->getBody(), true);
+        self::assertIsArray($body);
+        self::assertFalse($body['forwardTokenStep']);
+        self::assertStoresTheToken($job);
     }
 
     public function testAChildSendsTheParentAuthorityAndNoCredential(): void

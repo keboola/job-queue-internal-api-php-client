@@ -17,6 +17,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\JobFactory\NewJobDefinition;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
+use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
 use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\ClientException as StorageClientException;
 use Keboola\StorageApiBranch\Factory\AuthType;
@@ -124,6 +125,9 @@ class NewJobFactory extends JobFactory
             (string) $jobId,
             (int) $token->getProjectId(),
             BranchType::from($jobData['branchType']) === BranchType::DEFAULT,
+            // A DIND job runs its components inside one container, which cannot tell them apart by a token of the
+            // pod. Without the step Connection leaves the token source `stored` and the job keeps its own token.
+            $this->jobRuntimeResolver->hasForwardToken() && $jobData['executor'] !== Executor::DIND->value,
         );
         if ($authority->hasAuthority) {
             $jobData['jobAuthorityId'] = $authority->id;
@@ -161,6 +165,7 @@ class NewJobFactory extends JobFactory
         string $jobId,
         int $projectId,
         bool $defaultBranchJob,
+        bool $forwardTokenStep,
     ): JobAuthorityResult {
         if ($this->jobAuthorityClient === null) {
             return JobAuthorityResult::none();
@@ -172,7 +177,7 @@ class NewJobFactory extends JobFactory
             $parentJobAuthorityId === null ? $subjectToken : null,
             $parentJobAuthorityId,
             $defaultBranchJob,
-            $this->jobRuntimeResolver->hasForwardToken(),
+            $forwardTokenStep,
         );
     }
 }
