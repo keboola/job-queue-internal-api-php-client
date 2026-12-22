@@ -152,7 +152,23 @@ class FullJobDefinitionTest extends BaseTest
                     'componentId' => 'keboola.test',
                     'mode' => 'run',
                 ],
-                '#"\#tokenString" is required unless the job has a job authority#',
+                '#"\#tokenString" is required unless the token of the job is minted#',
+            ],
+            'Stored token source without a token' => [
+                [
+                    'id' => '12345',
+                    'runId' => '12345',
+                    'tokenId' => '1234',
+                    'projectId' => '123',
+                    'status' => 'created',
+                    'desiredStatus' => 'processing',
+                    'configId' => '123',
+                    'componentId' => 'keboola.test',
+                    'mode' => 'run',
+                    'jobAuthorityId' => 42,
+                    'tokenSource' => 'stored',
+                ],
+                '#"\#tokenString" is required unless the token of the job is minted#',
             ],
             'Job authority id without token source' => [
                 [

@@ -126,10 +126,16 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         self::assertSame('', $job->getTokenString());
         try {
             $job->getTokenDecrypted();
-            self::fail('A job with an authority has no stored token.');
+            self::fail('A job with a minted token has no stored token.');
         } catch (JobHasNoStoredTokenException $e) {
             self::assertStringContainsString($job->getId(), $e->getMessage());
         }
+    }
+
+    private static function assertStoresTheToken(JobInterface $job): void
+    {
+        self::assertSame('exchanged-storage-token', $job->getTokenString());
+        self::assertSame('exchanged-storage-token', $job->getTokenDecrypted());
     }
 
     public function testSwitchOffStoresTheTokenAndNoAuthority(): void
@@ -159,7 +165,7 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         self::assertStringNotContainsString('kbc_at_caller', (string) json_encode($job->jsonSerialize()));
         self::assertSame(42, $job->getJobAuthorityId());
         self::assertSame('stored', $job->getTokenSource());
-        self::assertStoresNoToken($job);
+        self::assertStoresTheToken($job);
     }
 
     public function testTheStorageTokenIsTheProofOfAnyOtherCaller(): void
@@ -182,7 +188,7 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         $body = json_decode((string) $this->request()->getBody(), true);
         self::assertIsArray($body);
         self::assertSame(42, $body['parentJobAuthorityId']);
-        self::assertStoresNoToken($job);
+        self::assertStoresTheToken($job);
     }
 
     public function testAPlainTokenHasNoAuthorityAndKeepsItsToken(): void

@@ -116,8 +116,7 @@ class NewJobFactory extends JobFactory
         }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
 
-        // The write comes last, so a job that fails validation above leaves no authority behind. A job with an
-        // authority stores no token: the token it was created with only serves the checks above.
+        // The write comes last, so a job that fails validation above leaves no authority behind.
         $parentId = $data['parentJobAuthorityId'] ?? null;
         $authority = $this->writeJobAuthority(
             is_int($parentId) ? $parentId : null,
@@ -129,6 +128,10 @@ class NewJobFactory extends JobFactory
         if ($authority->hasAuthority) {
             $jobData['jobAuthorityId'] = $authority->id;
             $jobData['tokenSource'] = $authority->tokenSource;
+        }
+        // A minted token is asked for when the job needs it. With a stored source the token of the job is the only
+        // one there is: Connection mints none for such an authority.
+        if ($authority->isMinted()) {
             unset($jobData['#tokenString']);
         }
 

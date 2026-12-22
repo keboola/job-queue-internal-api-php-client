@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\JobFactory;
 
 use Closure;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityResult;
 use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
 use Keboola\PermissionChecker\BranchType;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -58,7 +59,7 @@ class FullJobDefinition extends NewJobDefinition
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
                 ->scalarNode('#tokenString')
-                    ->info('Encrypted Storage token of the job; absent when the job has a job authority.')
+                    ->info('Encrypted Storage token of the job; absent when it is minted for the job.')
                     ->cannotBeEmpty()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
@@ -304,9 +305,10 @@ class FullJobDefinition extends NewJobDefinition
         $rootNode->validate()
             ->ifTrue(function ($v) {
                 assert(is_array($v));
-                return !isset($v['#tokenString']) && !isset($v['jobAuthorityId']);
+                return !isset($v['#tokenString'])
+                    && ($v['tokenSource'] ?? null) !== JobAuthorityResult::TOKEN_SOURCE_MINTED;
             })
-            ->thenInvalid('"#tokenString" is required unless the job has a job authority');
+            ->thenInvalid('"#tokenString" is required unless the token of the job is minted');
 
         $rootNode->validate()
             ->ifTrue(function ($v) {

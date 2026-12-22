@@ -6,6 +6,7 @@ namespace Keboola\JobQueueInternalClient\JobFactory;
 
 use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\JobHasNoStoredTokenException;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityResult;
 use Keboola\JobQueueInternalClient\JobFactory;
 use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\ClientException as StorageApiClientException;
@@ -40,13 +41,13 @@ class Job extends PlainJob implements JobInterface
     }
 
     /**
-     * @throws JobHasNoStoredTokenException when the job has a job authority
+     * @throws JobHasNoStoredTokenException when the token of the job is minted
      */
     public function getTokenDecrypted(): string
     {
-        if ($this->getJobAuthorityId() !== null) {
+        if ($this->getTokenSource() === JobAuthorityResult::TOKEN_SOURCE_MINTED) {
             throw new JobHasNoStoredTokenException(sprintf(
-                'Job "%s" has a job authority and stores no Storage token.',
+                'Job "%s" gets a minted token and stores no Storage token.',
                 $this->getId(),
             ));
         }
