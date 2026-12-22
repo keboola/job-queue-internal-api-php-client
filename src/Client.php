@@ -73,8 +73,15 @@ class Client
         int $requestTimeout = ApiClientOptions::DEFAULT_REQUEST_TIMEOUT,
         string $userAgent = self::DEFAULT_USER_AGENT,
         null|Closure|HandlerStack $requestHandler = null,
+        ?RequestAuthenticatorInterface $authenticator = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
+
+        if ($authenticator !== null
+            && ($internalQueueToken !== null || $storageApiToken !== null || $applicationToken !== null)
+        ) {
+            throw new ClientException('Provide either a token or a request authenticator.');
+        }
 
         $this->validateConfiguration(
             $internalQueueApiUrl,
@@ -87,7 +94,8 @@ class Client
 
         $this->apiClient = new ApiClient(
             $internalQueueApiUrl,
-            $this->createAuthenticator($internalQueueToken, $storageApiToken, $applicationToken),
+            $authenticator
+                ?? $this->createAuthenticator($internalQueueToken, $storageApiToken, $applicationToken),
             new ApiClientOptions(
                 userAgent: $userAgent,
                 backoffMaxTries: $backoffMaxTries,
