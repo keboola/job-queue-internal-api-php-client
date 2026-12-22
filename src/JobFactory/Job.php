@@ -18,6 +18,7 @@ use Keboola\StorageApiBranch\ClientWrapper;
 use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
+use SensitiveParameter;
 use Symfony\Component\Uid\Uuid;
 
 class Job extends PlainJob implements JobInterface
@@ -194,7 +195,7 @@ class Job extends PlainJob implements JobInterface
      * @param Closure(): T $read
      * @return T
      */
-    private function readFromStorage(Closure $read): mixed
+    private function readFromStorage(#[SensitiveParameter] Closure $read): mixed
     {
         return $this->isMinted() ? RequestFreeErrors::run($read) : $read();
     }

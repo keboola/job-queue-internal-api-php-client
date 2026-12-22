@@ -16,6 +16,7 @@ use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\JobHasNoStoredTokenException;
 use Keboola\JobQueueInternalClient\ExistingJobFactory;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityUnavailableException;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\JobFactory\JobStorageClientFactoryProvider;
@@ -26,10 +27,12 @@ use Keboola\StorageApi\ClientException as StorageClientException;
 use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
+use Keboola\StorageApiBranch\StorageApiToken;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
+use ReflectionFunction;
 use RuntimeException;
 use Throwable;
 
@@ -56,6 +59,8 @@ class JobWithoutStoredTokenTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // what a PHP without the setting records, and what an error reporter can dump
+        ini_set('zend.exception_ignore_args', '0');
         $this->tokenPath = (string) tempnam(sys_get_temp_dir(), 'k8s-token');
         file_put_contents($this->tokenPath, 'projected-token');
         $this->storageRequests = new ArrayObject();
@@ -89,7 +94,11 @@ class JobWithoutStoredTokenTest extends TestCase
                     'owner' => ['id' => 123, 'name' => 'project', 'features' => $features],
                 ],
                 str_ends_with($path, '/tickets') => ['id' => '789'],
-                str_contains($path, '/dev-branches') => [['id' => 1, 'name' => 'Main', 'isDefault' => true]],
+                str_ends_with($path, '/dev-branches/2') => ['id' => 2, 'name' => 'Dev', 'isDefault' => false],
+                str_contains($path, '/dev-branches') => [
+                    ['id' => 1, 'name' => 'Main', 'isDefault' => true],
+                    ['id' => 2, 'name' => 'Dev', 'isDefault' => false],
+                ],
                 str_contains($path, '/configs/') => ['id' => 'config-1', 'configuration' => []],
                 default => [
                     'id' => 'keboola.component',
@@ -345,6 +354,40 @@ class JobWithoutStoredTokenTest extends TestCase
             self::assertStringContainsString($message, $e->getMessage());
             for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
                 self::assertNotInstanceOf(ClientExceptionInterface::class, $cause);
+                foreach ($cause->getTrace() as $frame) {
+                    // the frames of the library only, the arguments of the test itself hold the credential
+                    $class = $frame['class'] ?? '';
+                    $isLibrary = str_starts_with($class, 'Keboola\\JobQueueInternalClient\\')
+                        && !str_contains($class, '\\Tests\\');
+                    if ($isLibrary) {
+                        self::assertHoldsNoCredential($frame['args'] ?? [], $class . '::' . $frame['function']);
+                    }
+                }
+            }
+        }
+    }
+
+    private static function assertHoldsNoCredential(mixed $value, string $where, int $depth = 0): void
+    {
+        self::assertNotInstanceOf(RequestInterface::class, $value, $where);
+        self::assertNotInstanceOf(ClientExceptionInterface::class, $value, $where);
+        if (is_string($value)) {
+            self::assertStringNotContainsString(self::CREDENTIAL, $value, $where);
+        }
+        if ($value instanceof StorageApiToken) {
+            self::assertNotSame(self::CREDENTIAL, $value->getTokenValue(), $where);
+        }
+        if ($value instanceof StorageClientPlainFactory) {
+            self::assertNotSame(self::CREDENTIAL, $value->getClientOptionsReadOnly()->getToken(), $where);
+        }
+        if ($depth < 3) {
+            $inner = match (true) {
+                is_array($value) => $value,
+                $value instanceof Closure => (new ReflectionFunction($value))->getStaticVariables(),
+                default => [],
+            };
+            foreach ($inner as $item) {
+                self::assertHoldsNoCredential($item, $where, $depth + 1);
             }
         }
     }
@@ -430,6 +473,7 @@ class JobWithoutStoredTokenTest extends TestCase
             $matcher->matchTaskJobsForOrchestrationJob(
                 '789',
                 null,
+                projectId: '123',
                 jobStorageClientFactory: $this->jobStorageClientFactory(),
             );
             self::fail('The fake configuration has no tasks.');
@@ -437,6 +481,137 @@ class JobWithoutStoredTokenTest extends TestCase
             self::assertStringContainsString('tasks must be an array', $e->getMessage());
         }
         $this->assertEveryStorageRequestCarriesTheCredential();
+    }
+
+    public function testAnErrorOfTheFactoryPathHoldsNoCredentialInItsTrace(): void
+    {
+        $factory = $this->createFactory([true, 42, 'stored']);
+        $storage = $this->jobStorageClientFactory();
+
+        // an error which is not replaced, its trace goes through the whole creation
+        self::assertHoldsNoRequest(
+            fn() => $factory->createNewJob(self::JOB_DATA, self::CREDENTIAL, $storage),
+            ClientException::class,
+            'needs a stored token',
+        );
+    }
+
+    public function testATransportErrorOfTheAuthorityWriteChainsNothing(): void
+    {
+        $handler = HandlerStack::create(static function (RequestInterface $request): never {
+            throw new ConnectException('Connection is down.', $request);
+        });
+        $client = new JobAuthorityClient(
+            'http://connection.local',
+            $this->tokenPath,
+            new NullLogger(),
+            1.0,
+            1.0,
+            0,
+            0,
+            $handler,
+        );
+
+        try {
+            $client->write(123, '789', self::CREDENTIAL, null, true, false);
+            self::fail('The write must fail.');
+        } catch (JobAuthorityUnavailableException $e) {
+            self::assertStringContainsString('Connection is down.', $e->getMessage());
+            self::assertNull($e->getPrevious());
+        }
+    }
+
+    public function testAnElasticJobKeepsItsTokenSource(): void
+    {
+        $data = $this->createFactory([true, 42, 'minted'])
+            ->createNewJob(self::JOB_DATA, self::CREDENTIAL, $this->jobStorageClientFactory())
+            ->jsonSerialize();
+        $job = (new ExistingJobFactory($this->serviceStorageClientFactory(), $this->encryptor()))
+            ->loadFromElasticJobData($data);
+
+        self::assertSame('minted', $job->getTokenSource());
+        self::assertSame(42, $job->getJobAuthorityId());
+        $this->expectException(JobHasNoStoredTokenException::class);
+        $job->getTokenDecrypted();
+    }
+
+    /**
+     * @return iterable<string, array{string|null, bool, non-empty-string|null, string}>
+     */
+    public static function refusedMatches(): iterable
+    {
+        yield 'a token and a factory' => ['storage-token', true, '123', 'Provide either'];
+        yield 'neither' => [null, false, '123', 'Provide either'];
+        yield 'a factory without the project' => [null, true, null, 'needs the project'];
+    }
+
+    /**
+     * @dataProvider refusedMatches
+     * @param non-empty-string|null $projectId
+     */
+    public function testTheOrchestrationMatcherRefuses(
+        ?string $token,
+        bool $withFactory,
+        ?string $projectId,
+        string $message,
+    ): void {
+        $internalClient = $this->createMock(Client::class);
+        $internalClient->expects(self::never())->method('getJob');
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage($message);
+        (new OrchestrationJobMatcher($internalClient, $this->serviceStorageClientFactory()))
+            ->matchTaskJobsForOrchestrationJob(
+                '789',
+                $token,
+                projectId: $projectId,
+                jobStorageClientFactory: $withFactory ? $this->jobStorageClientFactory() : null,
+            );
+    }
+
+    public function testAnHttpErrorOfTheOrchestrationMatcherHoldsNoRequest(): void
+    {
+        $orchestration = $this->createFactory([true, 42, 'minted'])->createNewJob(
+            ['componentId' => 'keboola.orchestrator'] + self::JOB_DATA,
+            self::CREDENTIAL,
+            $this->jobStorageClientFactory(),
+        );
+        $internalClient = $this->createMock(Client::class);
+        $internalClient->method('getJob')->willReturn($orchestration);
+        $internalClient->method('listJobs')->willReturn([]);
+        $matcher = new OrchestrationJobMatcher($internalClient, $this->serviceStorageClientFactory());
+        $storage = $this->unreachableStorageClientFactory();
+
+        self::assertHoldsNoRequest(
+            fn() => $matcher->matchTaskJobsForOrchestrationJob(
+                '789',
+                null,
+                projectId: '123',
+                jobStorageClientFactory: $storage,
+            ),
+            RuntimeException::class,
+            'Storage is not reachable.',
+        );
+    }
+
+    public function testAJobOnADevelopmentBranchIsReadInThatBranch(): void
+    {
+        $job = $this->createFactory([true, 42, 'minted'])->createNewJob(
+            ['branchId' => '2'] + self::JOB_DATA,
+            self::CREDENTIAL,
+            $this->jobStorageClientFactory(),
+        );
+        self::assertSame('2', $job->getBranchId());
+        $this->storageRequests->exchangeArray([]);
+
+        $job->getComponentConfiguration();
+
+        $paths = array_map(
+            fn(RequestInterface $request) => $request->getUri()->getPath(),
+            $this->storageRequests->getArrayCopy(),
+        );
+        self::assertNotEmpty(array_filter($paths, fn(string $path) => str_contains($path, '/branch/2/')));
+        self::assertEmpty(array_filter($paths, fn(string $path) => str_contains($path, '/branch/1/')));
     }
 
     public function testAnExistingMintedJobAsksTheProvider(): void
