@@ -28,7 +28,7 @@ abstract class JobFactory
      *         projectName?: string|null,
      *         tokenId: string,
      *         tokenDescription?: string|null,
-     *         '#tokenString': string,
+     *         '#tokenString'?: string,
      *         componentId: string,
      *         configId?: string|int|null,
      *         mode: string|null,
@@ -85,7 +85,7 @@ abstract class JobFactory
      *     |
      *     array{
      *         deduplicationId?: string|null,
-     *         '#tokenString': string,
+     *         '#tokenString'?: string,
      *         parentJobAuthorityId?: int|null,
      *         configId?: string|int|null,
      *         componentId: string,
