@@ -151,7 +151,7 @@ class FullJobDefinitionTest extends BaseTest
                     'componentId' => 'keboola.test',
                     'mode' => 'run',
                 ],
-                '#"\#tokenString" is required unless the token source is "minted"#',
+                '#"\#tokenString" is required unless the job has a job authority#',
             ],
             'Job authority id without token source' => [
                 [

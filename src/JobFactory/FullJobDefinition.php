@@ -58,7 +58,7 @@ class FullJobDefinition extends NewJobDefinition
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
                 ->scalarNode('#tokenString')
-                    ->info('Encrypted Storage token of the job; absent when the token source is `minted`.')
+                    ->info('Encrypted Storage token of the job; absent when the job has a job authority.')
                     ->cannotBeEmpty()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
@@ -304,9 +304,9 @@ class FullJobDefinition extends NewJobDefinition
         $rootNode->validate()
             ->ifTrue(function ($v) {
                 assert(is_array($v));
-                return !isset($v['#tokenString']) && ($v['tokenSource'] ?? null) !== 'minted';
+                return !isset($v['#tokenString']) && !isset($v['jobAuthorityId']);
             })
-            ->thenInvalid('"#tokenString" is required unless the token source is "minted"');
+            ->thenInvalid('"#tokenString" is required unless the job has a job authority');
 
         $rootNode->validate()
             ->ifTrue(function ($v) {

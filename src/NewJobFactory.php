@@ -22,6 +22,7 @@ use Keboola\StorageApi\ClientException as StorageClientException;
 use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
+use SensitiveParameter;
 
 class NewJobFactory extends JobFactory
 {
@@ -33,8 +34,14 @@ class NewJobFactory extends JobFactory
     ) {
     }
 
-    public function createNewJob(array $data): JobInterface
-    {
+    /**
+     * @param string|null $subjectToken the raw credential the caller sent, the proof of the job authority write. Only
+     *     passed on to Connection, never stored. Without it the proof is `#tokenString`.
+     */
+    public function createNewJob(
+        array $data,
+        #[SensitiveParameter] ?string $subjectToken = null,
+    ): JobInterface {
         $data = $this->validateJobData($data, NewJobDefinition::class);
 
         try {
@@ -109,10 +116,12 @@ class NewJobFactory extends JobFactory
         }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
 
-        // The write comes last, so a job that fails validation above leaves no authority behind. A minted job stores
-        // no token: the token it was created with only served the checks above.
+        // The write comes last, so a job that fails validation above leaves no authority behind. A job with an
+        // authority stores no token (D97): the token it was created with only serves the checks above.
+        $parentId = $data['parentJobAuthorityId'] ?? null;
         $authority = $this->writeJobAuthority(
-            $data,
+            is_int($parentId) ? $parentId : null,
+            $subjectToken ?? (string) $data['#tokenString'],
             (string) $jobId,
             (int) $token->getProjectId(),
             BranchType::from($jobData['branchType']) === BranchType::DEFAULT,
@@ -120,9 +129,7 @@ class NewJobFactory extends JobFactory
         if ($authority->hasAuthority) {
             $jobData['jobAuthorityId'] = $authority->id;
             $jobData['tokenSource'] = $authority->tokenSource;
-            if ($authority->isMinted()) {
-                unset($jobData['#tokenString']);
-            }
+            unset($jobData['#tokenString']);
         }
 
         $data = $this->objectEncryptor->encrypt(
@@ -142,12 +149,12 @@ class NewJobFactory extends JobFactory
      * A child of a job with an authority is proven by the parent authority id; any other job by the credential it is
      * created with. With the switch off (no client) no job has an authority.
      *
-     * @param array<mixed> $data validated NewJobDefinition data
      * @throws JobAuthorityRefusedException
      * @throws JobAuthorityUnavailableException
      */
     private function writeJobAuthority(
-        array $data,
+        ?int $parentJobAuthorityId,
+        #[SensitiveParameter] string $subjectToken,
         string $jobId,
         int $projectId,
         bool $defaultBranchJob,
@@ -155,16 +162,14 @@ class NewJobFactory extends JobFactory
         if ($this->jobAuthorityClient === null) {
             return JobAuthorityResult::none();
         }
-        $parentId = $data['parentJobAuthorityId'] ?? null;
-        $parentJobAuthorityId = is_int($parentId) ? $parentId : null;
-        $credential = $data['#tokenString'] ?? null;
 
         return $this->jobAuthorityClient->write(
             $projectId,
             $jobId,
-            $parentJobAuthorityId === null && is_string($credential) ? $credential : null,
+            $parentJobAuthorityId === null ? $subjectToken : null,
             $parentJobAuthorityId,
             $defaultBranchJob,
+            $this->jobRuntimeResolver->hasForwardToken(),
         );
     }
 }

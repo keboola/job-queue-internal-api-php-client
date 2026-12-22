@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\JobAuthority;
 
 use DateTimeImmutable;
-use Exception;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\HandlerStack;
@@ -15,15 +14,18 @@ use SensitiveParameter;
 use Throwable;
 
 /**
- * Client of the job authority endpoints of Connection (write, start, end, pod). The caller proves itself with the
- * projected Kubernetes service account token, read from its file on every request because the kubelet rotates it.
- * No token (projected, Storage or job token) is ever logged and no redirect is followed.
+ * Client of the job authority endpoints of Connection (write, end, pod) and of the token mint for a job authority.
+ * The caller proves itself with the projected Kubernetes service account token, read from its file on every request
+ * because the kubelet rotates it. No token (projected, Storage or job token) is ever logged, and no redirect is
+ * followed.
  *
- * Every call is idempotent on the Connection side, so a network error, a timeout or a 5xx is retried; a 4xx is final.
+ * Every call is safe to repeat, so a network error, a timeout or a 5xx is retried; a 4xx (403 and 409 included) is
+ * final.
  */
 class JobAuthorityClient
 {
     private const BASE_PATH = '/manage/internal/auth-bridge/job-authorities';
+    private const MINT_PATH = '/manage/internal/auth-bridge/mint-storage-token';
     private readonly Client $httpClient;
 
     public function __construct(
@@ -58,9 +60,9 @@ class JobAuthorityClient
     }
 
     /**
-     * For the holder of started jobs: a job whose token source is `minted` must reach Connection to start, end and
-     * register its pod even after the write switch was turned off, so the client exists whenever the Connection URL
-     * is configured. Returns null when it is not; a URL without the projected token path fails with its name.
+     * For the holder of jobs: a job with an authority must reach Connection to mint, end and register its pod even
+     * while the write switch is off, so the client exists whenever the Connection URL is configured. Returns null
+     * when it is not; a URL without the projected token path fails with its name.
      */
     public static function createIfConfigured(
         ?string $connectionInternalUrl,
@@ -115,7 +117,8 @@ class JobAuthorityClient
     /**
      * Writes the authority of a job: the creating credential is the proof of a top-level job, the parent authority
      * id is the proof of a child. Exactly one of them is given. Every write carries the branch type of the
-     * job: Connection grants the privileged token of a default branch job from this stored value only.
+     * job (Connection grants the privileged token of a default branch job from this stored value only) and whether the
+     * job itself has a `forward_token` step (a mint is refused without it; a child does not inherit it).
      *
      * @throws JobAuthorityRefusedException
      * @throws JobAuthorityUnavailableException
@@ -126,6 +129,7 @@ class JobAuthorityClient
         #[SensitiveParameter] ?string $subjectToken,
         ?int $parentJobAuthorityId,
         bool $defaultBranchJob,
+        bool $forwardTokenStep,
     ): JobAuthorityResult {
         if (($subjectToken === null) === ($parentJobAuthorityId === null)) {
             throw new JobAuthorityRefusedException(
@@ -133,7 +137,12 @@ class JobAuthorityClient
                 400,
             );
         }
-        $body = ['projectId' => $projectId, 'jobId' => $jobId, 'defaultBranchJob' => $defaultBranchJob];
+        $body = [
+            'projectId' => $projectId,
+            'jobId' => $jobId,
+            'defaultBranchJob' => $defaultBranchJob,
+            'forwardTokenStep' => $forwardTokenStep,
+        ];
         $headers = [];
         if ($parentJobAuthorityId !== null) {
             $body['parentJobAuthorityId'] = $parentJobAuthorityId;
@@ -164,38 +173,38 @@ class JobAuthorityClient
     }
 
     /**
+     * The Storage token for the `forward_token` step of a job. A repeated call answers the live token.
+     * Connection refuses with 403 (the reason in {@see JobAuthorityRefusedException::$reason}) or 409 (the authority
+     * has ended); both are final.
+     *
      * @throws JobAuthorityRefusedException
      * @throws JobAuthorityUnavailableException
      */
-    public function start(int $jobAuthorityId, int $projectId): JobAuthorityStartResult
+    public function mintStorageToken(int $jobAuthorityId, int $projectId): JobAuthorityToken
     {
-        $answer = $this->send('POST', sprintf('%s/%d/start', self::BASE_PATH, $jobAuthorityId), [
+        $answer = $this->send('POST', self::MINT_PATH, [
             'projectId' => $projectId,
+            'jobAuthorityId' => $jobAuthorityId,
         ]);
-        if (($answer['allowed'] ?? null) === false) {
-            $reason = $answer['reason'] ?? null;
-            $revokeReason = $answer['revokeReason'] ?? null;
-            if (!is_string($reason)) {
-                throw new JobAuthorityUnavailableException('Connection refused the job start without a reason.');
-            }
-
-            return JobAuthorityStartResult::refused($reason, is_string($revokeReason) ? $revokeReason : null);
-        }
         $token = $answer['token'] ?? null;
         $tokenId = $answer['tokenId'] ?? null;
         $expires = $answer['expires'] ?? null;
-        if (($answer['allowed'] ?? null) !== true || !is_string($token) || $token === ''
-            || !is_int($tokenId) || !is_string($expires)
+        $privileged = $answer['privileged'] ?? null;
+        if (($answer['mode'] ?? null) !== 'token' || !is_string($token) || $token === ''
+            || !is_string($tokenId) || !is_string($expires) || !is_bool($privileged)
         ) {
-            throw new JobAuthorityUnavailableException('Connection answered the job start with an unexpected body.');
+            throw new JobAuthorityUnavailableException('Connection answered the token mint with an unexpected body.');
         }
         try {
             $expiresAt = new DateTimeImmutable($expires);
         } catch (Throwable $e) {
-            throw new JobAuthorityUnavailableException('Connection answered the job start with an invalid expiry.', $e);
+            throw new JobAuthorityUnavailableException(
+                'Connection answered the token mint with an invalid expiry.',
+                $e,
+            );
         }
 
-        return JobAuthorityStartResult::allowed($token, $tokenId, $expiresAt);
+        return new JobAuthorityToken($token, $tokenId, $expiresAt, $privileged);
     }
 
     /**
@@ -298,16 +307,20 @@ class JobAuthorityClient
             $code = $body['code'] ?? null;
             $error = $body['error'] ?? null;
             $code = is_scalar($code) ? (string) $code : null;
+            $params = $body['params'] ?? null;
+            $reason = is_array($params) && is_string($params['reason'] ?? null) ? $params['reason'] : null;
             throw new JobAuthorityRefusedException(
                 sprintf(
-                    'Connection refused %s %s with %d%s.',
+                    'Connection refused %s %s with %d%s%s.',
                     $method,
                     $path,
                     $status,
                     $code !== null ? ' "' . $code . '"' : (is_string($error) ? ': ' . $error : ''),
+                    $reason !== null ? ' (' . $reason . ')' : '',
                 ),
                 $status,
                 $code,
+                $reason,
             );
         }
 

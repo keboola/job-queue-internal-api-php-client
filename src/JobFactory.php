@@ -86,6 +86,7 @@ abstract class JobFactory
      *     array{
      *         deduplicationId?: string|null,
      *         '#tokenString': string,
+     *         parentJobAuthorityId?: int|null,
      *         configId?: string|int|null,
      *         componentId: string,
      *         result?: array,

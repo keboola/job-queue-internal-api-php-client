@@ -206,7 +206,7 @@ class PlainJob implements JsonSerializable, PlainJobInterface
     }
 
     /**
-     * Empty for a job whose token source is `minted`: such a job stores no token.
+     * Empty for a job with a job authority: such a job stores no token.
      */
     public function getTokenString(): string
     {
@@ -219,7 +219,7 @@ class PlainJob implements JsonSerializable, PlainJobInterface
     }
 
     /**
-     * `stored` or `minted` for a job with a job authority, null for a job without one (it stores its token).
+     * `stored` or `minted` as Connection answered for the job authority, null for a job without one.
      */
     public function getTokenSource(): ?string
     {

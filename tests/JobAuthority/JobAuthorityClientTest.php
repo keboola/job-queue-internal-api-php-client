@@ -70,11 +70,21 @@ class JobAuthorityClientTest extends TestCase
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
     }
 
+    private static function refusal(int $status, string $code, ?string $reason = null): Response
+    {
+        $body = ['error' => 'Refused', 'code' => $code, 'status' => 'error'];
+        if ($reason !== null) {
+            $body['params'] = ['reason' => $reason];
+        }
+
+        return self::json($status, $body);
+    }
+
     public function testWriteTopLevelSendsCredentialAsProofAndReadsProjectedToken(): void
     {
         $client = $this->createClient([self::json(200, ['authority' => true, 'id' => 42, 'tokenSource' => 'stored'])]);
 
-        $result = $client->write(123, '1234567890', 'caller-credential', null, false);
+        $result = $client->write(123, '1234567890', 'caller-credential', null, false, false);
 
         self::assertTrue($result->hasAuthority);
         self::assertSame(42, $result->id);
@@ -85,7 +95,12 @@ class JobAuthorityClientTest extends TestCase
         self::assertSame('Bearer projected-token', $request->getHeaderLine('X-Kubernetes-Authorization'));
         self::assertSame('Bearer caller-credential', $request->getHeaderLine('X-Subject-Token'));
         self::assertSame(
-            ['projectId' => 123, 'jobId' => '1234567890', 'defaultBranchJob' => false],
+            [
+                'projectId' => 123,
+                'jobId' => '1234567890',
+                'defaultBranchJob' => false,
+                'forwardTokenStep' => false,
+            ],
             json_decode((string) $request->getBody(), true),
         );
     }
@@ -94,13 +109,19 @@ class JobAuthorityClientTest extends TestCase
     {
         $client = $this->createClient([self::json(200, ['authority' => true, 'id' => 43, 'tokenSource' => 'minted'])]);
 
-        $result = $client->write(123, '1234567891', null, 42, false);
+        $result = $client->write(123, '1234567891', null, 42, false, true);
 
         self::assertTrue($result->isMinted());
         $request = $this->request(0);
         self::assertFalse($request->hasHeader('X-Subject-Token'));
         self::assertSame(
-            ['projectId' => 123, 'jobId' => '1234567891', 'defaultBranchJob' => false, 'parentJobAuthorityId' => 42],
+            [
+                'projectId' => 123,
+                'jobId' => '1234567891',
+                'defaultBranchJob' => false,
+                'forwardTokenStep' => true,
+                'parentJobAuthorityId' => 42,
+            ],
             json_decode((string) $request->getBody(), true),
         );
     }
@@ -112,8 +133,8 @@ class JobAuthorityClientTest extends TestCase
             self::json(200, ['authority' => true, 'id' => 45, 'tokenSource' => 'minted']),
         ]);
 
-        $client->write(123, '1234567892', 'caller-credential', null, true);
-        $client->write(123, '1234567893', null, 44, true);
+        $client->write(123, '1234567892', 'caller-credential', null, true, false);
+        $client->write(123, '1234567893', null, 44, true, false);
 
         foreach ([0, 1] as $index) {
             $body = json_decode((string) $this->request($index)->getBody(), true);
@@ -128,7 +149,7 @@ class JobAuthorityClientTest extends TestCase
             self::json(200, ['authority' => false, 'id' => null, 'tokenSource' => null]),
         ]);
 
-        $result = $client->write(123, '1', 'plain-storage-token', null, false);
+        $result = $client->write(123, '1', 'plain-storage-token', null, false, false);
 
         self::assertFalse($result->hasAuthority);
         self::assertNull($result->id);
@@ -140,7 +161,7 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([]);
 
         $this->expectException(JobAuthorityRefusedException::class);
-        $client->write(123, '1', 'credential', 42, false);
+        $client->write(123, '1', 'credential', 42, false, false);
     }
 
     public function testWriteRetriesA5xxAndSucceeds(): void
@@ -150,7 +171,7 @@ class JobAuthorityClientTest extends TestCase
             self::json(200, ['authority' => true, 'id' => 7, 'tokenSource' => 'stored']),
         ]);
 
-        self::assertSame(7, $client->write(123, '1', 'credential', null, false)->id);
+        self::assertSame(7, $client->write(123, '1', 'credential', null, false, false)->id);
         self::assertCount(2, $this->history);
     }
 
@@ -159,7 +180,7 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([new Response(500), new Response(502), new Response(503)]);
 
         try {
-            $client->write(123, '1', 'credential', null, false);
+            $client->write(123, '1', 'credential', null, false, false);
             self::fail('The write must fail.');
         } catch (JobAuthorityUnavailableException $e) {
             self::assertStringContainsString('503', $e->getMessage());
@@ -170,12 +191,12 @@ class JobAuthorityClientTest extends TestCase
     public function testA4xxIsFinalAndNotRetried(): void
     {
         $client = $this->createClient([
-            self::json(401, ['code' => 'manage.jobAuthority.proofInvalid']),
+            self::refusal(401, 'manage.jobAuthority.proofInvalid'),
             self::json(200, ['authority' => true, 'id' => 1, 'tokenSource' => 'stored']),
         ]);
 
         try {
-            $client->write(123, '1', 'credential', null, false);
+            $client->write(123, '1', 'credential', null, false, false);
             self::fail('The write must be refused.');
         } catch (JobAuthorityRefusedException $e) {
             self::assertSame(401, $e->getCode());
@@ -190,45 +211,76 @@ class JobAuthorityClientTest extends TestCase
         $client = $this->createClient([], 0);
 
         $this->expectException(JobAuthorityUnavailableException::class);
-        $client->write(123, '1', 'credential', null, false);
+        $client->write(123, '1', 'credential', null, false, false);
     }
 
-    public function testStartAllowedAndRefused(): void
+    /**
+     * The token body of `TokenIssuanceResponse` in Connection for a job authority.
+     */
+    public function testMintSendsProjectAndAuthorityAndReadsTheToken(): void
     {
-        $client = $this->createClient([
-            self::json(200, [
-                'allowed' => true,
-                'token' => 'job-token',
-                'tokenId' => 777,
-                'expires' => '2026-12-26T10:00:00+00:00',
-                'reason' => null,
-                'revokeReason' => null,
-            ]),
-            self::json(200, [
-                'allowed' => false,
-                'token' => null,
-                'tokenId' => null,
-                'expires' => null,
-                'reason' => 'manage.jobAuthority.ended',
-                'revokeReason' => null,
-            ]),
-        ]);
+        $client = $this->createClient([self::json(200, [
+            'mode' => 'token',
+            'tokenId' => '777',
+            'token' => 'job-token',
+            'expires' => '2026-12-26T10:00:00+00:00',
+            'privileged' => false,
+            'created' => '2026-12-22T10:00:00+00:00',
+        ])]);
 
-        $allowed = $client->start(42, 123);
-        self::assertTrue($allowed->allowed);
-        self::assertSame('job-token', $allowed->getToken());
-        self::assertSame(777, $allowed->tokenId);
-        self::assertSame('2026-12-26T10:00:00+00:00', $allowed->expires?->format('c'));
+        $token = $client->mintStorageToken(42, 123);
+
+        self::assertSame('job-token', $token->getToken());
+        self::assertSame('777', $token->tokenId);
+        self::assertSame('2026-12-26T10:00:00+00:00', $token->expires->format(DATE_ATOM));
+        self::assertFalse($token->privileged);
+        self::assertStringNotContainsString('job-token', print_r($token, true));
+        self::assertSame('/manage/internal/auth-bridge/mint-storage-token', $this->request(0)->getUri()->getPath());
+        self::assertSame('Bearer projected-token', $this->request(0)->getHeaderLine('X-Kubernetes-Authorization'));
         self::assertSame(
-            '/manage/internal/auth-bridge/job-authorities/42/start',
-            $this->request(0)->getUri()->getPath(),
+            ['projectId' => 123, 'jobAuthorityId' => 42],
+            json_decode((string) $this->request(0)->getBody(), true),
         );
+    }
 
-        $refused = $client->start(42, 123);
-        self::assertFalse($refused->allowed);
-        self::assertSame('manage.jobAuthority.ended', $refused->reason);
-        $this->expectException(JobAuthorityRefusedException::class);
-        $refused->getToken();
+    /**
+     * @return iterable<string, array{int, string, string|null}>
+     */
+    public function finalRefusals(): iterable
+    {
+        yield 'refused with a reason' => [403, 'manage.authBridge.mintRefused', 'principalNotGated'];
+        yield 'refused without a reason' => [403, 'manage.authBridge.mintRefused', null];
+        yield 'authority ended' => [409, 'manage.authBridge.authorityEnded', null];
+    }
+
+    /**
+     * @dataProvider finalRefusals
+     */
+    public function testMintRefusalIsFinalAndCarriesTheReason(int $status, string $code, ?string $reason): void
+    {
+        $client = $this->createClient([self::refusal($status, $code, $reason), new Response(500)]);
+
+        try {
+            $client->mintStorageToken(42, 123);
+            self::fail('The mint must be refused.');
+        } catch (JobAuthorityRefusedException $e) {
+            self::assertSame($status, $e->getCode());
+            self::assertSame($code, $e->errorCode);
+            self::assertSame($reason, $e->reason);
+        }
+        self::assertCount(1, $this->history);
+    }
+
+    public function testMintRetriesA5xx(): void
+    {
+        $client = $this->createClient([new Response(502), new Response(502), new Response(502)]);
+
+        try {
+            $client->mintStorageToken(42, 123);
+            self::fail('The mint must fail.');
+        } catch (JobAuthorityUnavailableException) {
+            self::assertCount(3, $this->history);
+        }
     }
 
     public function testEndAndPod(): void
