@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keboola\JobQueueInternalClient;
 
+use Closure;
 use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityRefusedException;
@@ -20,6 +21,7 @@ use Keboola\JobQueueInternalClient\JobFactory\NewJobDefinition;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\RequestFreeErrors;
 use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
+use Keboola\JobQueueInternalClient\JobFactory\ShortLivedCredential;
 use Keboola\JobQueueInternalClient\JobFactory\SingleJobStorageClientFactoryProvider;
 use Keboola\JobQueueInternalClient\JobFactory\TokenlessNewJobDefinition;
 use Keboola\PermissionChecker\BranchType;
@@ -45,19 +47,22 @@ class NewJobFactory extends JobFactory
      * @param StorageClientPlainFactory|null $jobStorageClientFactory creates a job which stores no token, instead of
      *     `#tokenString`: the base client options of the factory carry the credential. A top-level job also needs
      *     `$subjectToken`, a child `parentJobAuthorityId`. The job must get the token source `minted`.
+     * @param (Closure(BranchType, array<mixed>): void)|null $authorize throws when the caller may not run the resolved
+     *     job; it is called before the authority of the job is written, so a refusal leaves none behind.
      */
     public function createNewJob(
         array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
         ?StorageClientPlainFactory $jobStorageClientFactory = null,
+        ?Closure $authorize = null,
     ): JobInterface {
         if ($jobStorageClientFactory === null) {
-            return $this->buildNewJob($data, $subjectToken, null);
+            return $this->buildNewJob($data, $subjectToken, null, $authorize);
         }
         $this->checkTokenlessJob($data, $subjectToken);
 
         return RequestFreeErrors::run(
-            fn() => $this->buildNewJob($data, $subjectToken, $jobStorageClientFactory),
+            fn() => $this->buildNewJob($data, $subjectToken, $jobStorageClientFactory, $authorize),
         );
     }
 
@@ -65,12 +70,19 @@ class NewJobFactory extends JobFactory
         array $data,
         #[SensitiveParameter] ?string $subjectToken,
         ?StorageClientPlainFactory $jobStorageClientFactory,
+        ?Closure $authorize,
     ): JobInterface {
         $data = $this->validateJobData(
             $data,
             $jobStorageClientFactory === null ? NewJobDefinition::class : TokenlessNewJobDefinition::class,
         );
         $storedToken = isset($data['#tokenString']) ? (string) $data['#tokenString'] : null;
+        if ($storedToken !== null && ShortLivedCredential::is($storedToken)) {
+            throw new ClientException(
+                'A job cannot be created with this credential: it lives only minutes and is never stored in a job.',
+                400,
+            );
+        }
 
         try {
             $clientWrapper = $jobStorageClientFactory !== null
@@ -153,6 +165,10 @@ class NewJobFactory extends JobFactory
             && !JobType::from((string) $jobData['type'])->isContainer()
         ) {
             throw new ClientException('A job which stores no token cannot run on the "dind" executor.');
+        }
+
+        if ($authorize !== null) {
+            $authorize(BranchType::from($jobData['branchType']), $jobData);
         }
 
         // The write comes last, so a job that fails validation above leaves no authority behind.
