@@ -16,6 +16,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\NewJobFactory;
+use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\Client as StorageClient;
 use Keboola\StorageApiBranch\ClientWrapper;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
@@ -23,6 +24,7 @@ use Keboola\StorageApiBranch\StorageApiToken;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
+use RuntimeException;
 
 /**
  * The job authority write of a new job and what the job stores then; Storage and encryption are mocked.
@@ -216,6 +218,27 @@ class NewJobFactoryJobAuthorityTest extends TestCase
 
         self::assertNull($job->getJobAuthorityId());
         self::assertSame('exchanged-storage-token', $job->getTokenDecrypted());
+    }
+
+    public function testARefusedCallerLeavesNoAuthority(): void
+    {
+        $factory = $this->createFactory([self::written(true, 42, 'stored')]);
+        $checked = [];
+
+        try {
+            $factory->createNewJob(
+                self::JOB_DATA,
+                authorize: static function (BranchType $branchType, array $jobData) use (&$checked): never {
+                    $checked = [$branchType, $jobData['componentId']];
+                    throw new RuntimeException('Not allowed to run the job.');
+                },
+            );
+            self::fail('The job must be refused.');
+        } catch (RuntimeException $e) {
+            self::assertSame('Not allowed to run the job.', $e->getMessage());
+        }
+        self::assertSame([BranchType::DEFAULT, 'keboola.component'], $checked);
+        self::assertCount(0, $this->history);
     }
 
     public function testTheCreationFailsWhenTheAuthorityCannotBeWritten(): void

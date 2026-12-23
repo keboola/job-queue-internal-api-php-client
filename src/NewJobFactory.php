@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keboola\JobQueueInternalClient;
 
+use Closure;
 use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityRefusedException;
@@ -38,10 +39,13 @@ class NewJobFactory extends JobFactory
     /**
      * @param string|null $subjectToken the raw credential the caller sent, the proof of the job authority write. Only
      *     passed on to Connection, never stored. Without it the proof is `#tokenString`.
+     * @param (Closure(BranchType, array<mixed>): void)|null $authorize throws when the caller may not run the resolved
+     *     job; it is called before the authority of the job is written, so a refusal leaves none behind.
      */
     public function createNewJob(
         array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
+        ?Closure $authorize = null,
     ): JobInterface {
         $data = $this->validateJobData($data, NewJobDefinition::class);
 
@@ -116,6 +120,10 @@ class NewJobFactory extends JobFactory
             $jobData['creator'] = $creator;
         }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
+
+        if ($authorize !== null) {
+            $authorize(BranchType::from($jobData['branchType']), $jobData);
+        }
 
         // The write comes last, so a job that fails validation above leaves no authority behind.
         $parentId = $data['parentJobAuthorityId'] ?? null;
