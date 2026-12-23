@@ -9,6 +9,7 @@ use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\StorageApi\ClientException as StorageClientException;
 use Psr\Http\Client\ClientExceptionInterface;
 use RuntimeException;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -25,7 +26,7 @@ final class RequestFreeErrors
      * @param Closure(): T $call
      * @return T
      */
-    public static function run(Closure $call): mixed
+    public static function run(#[SensitiveParameter] Closure $call): mixed
     {
         try {
             return $call();
@@ -40,7 +41,7 @@ final class RequestFreeErrors
         }
     }
 
-    private static function withoutCause(Throwable $e): Throwable
+    private static function withoutCause(#[SensitiveParameter] Throwable $e): Throwable
     {
         return match (true) {
             $e instanceof ClientException => new ClientException($e->getMessage(), (int) $e->getCode()),
