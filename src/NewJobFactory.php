@@ -53,7 +53,7 @@ class NewJobFactory extends JobFactory
     public function createNewJob(
         array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
-        ?StorageClientPlainFactory $jobStorageClientFactory = null,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
         ?Closure $authorize = null,
     ): JobInterface {
         if ($jobStorageClientFactory === null) {
@@ -69,7 +69,7 @@ class NewJobFactory extends JobFactory
     private function buildNewJob(
         array $data,
         #[SensitiveParameter] ?string $subjectToken,
-        ?StorageClientPlainFactory $jobStorageClientFactory,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory,
         ?Closure $authorize,
     ): JobInterface {
         $data = $this->validateJobData(

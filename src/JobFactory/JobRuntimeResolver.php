@@ -17,6 +17,7 @@ use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
 use Keboola\StorageApiBranch\StorageApiToken;
+use SensitiveParameter;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
 /**
@@ -228,8 +229,8 @@ class JobRuntimeResolver
      */
     public function resolveJobData(
         array $jobData,
-        StorageApiToken $token,
-        ?StorageClientPlainFactory $jobStorageClientFactory = null,
+        #[SensitiveParameter] StorageApiToken $token,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
     ): array {
         $this->configuration = null;
         $this->rawConfiguration = null;
@@ -407,7 +408,7 @@ class JobRuntimeResolver
      *     backend?: array{type?: string|null, containerType?: string|null, context?: string|null}
      * } $jobData
      */
-    private function resolveBackend(array $jobData, StorageApiToken $token): Backend
+    private function resolveBackend(array $jobData, #[SensitiveParameter] StorageApiToken $token): Backend
     {
         $tempBackend = $this->getBackend($jobData);
 
@@ -674,7 +675,7 @@ class JobRuntimeResolver
     /**
      * @param array{executor?: string|null} $jobData
      */
-    private function resolveExecutor(array $jobData, StorageApiToken $token): Executor
+    private function resolveExecutor(array $jobData, #[SensitiveParameter] StorageApiToken $token): Executor
     {
         $value = $jobData['executor'] ??
             $this->getConfigData()['runtime']['executor'] ??

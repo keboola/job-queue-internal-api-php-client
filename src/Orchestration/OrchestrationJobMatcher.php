@@ -35,7 +35,7 @@ class OrchestrationJobMatcher
      * @param non-empty-string|null $projectId Project of the caller: the job must belong to it, and it is
      *     sent as X-KBC-ProjectId when $authType is BEARER.
      * @param StorageClientPlainFactory|null $jobStorageClientFactory used instead of $token, which is null then: the
-     *     base client options of the factory carry the credential.
+     *     base client options of the factory carry the credential. $projectId is required with it.
      * @throws ClientException With code 404 when the job belongs to another project.
      */
     public function matchTaskJobsForOrchestrationJob(
@@ -43,10 +43,14 @@ class OrchestrationJobMatcher
         #[SensitiveParameter] ?string $token,
         AuthType $authType = AuthType::STORAGE_TOKEN,
         ?string $projectId = null,
-        ?StorageClientPlainFactory $jobStorageClientFactory = null,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
     ): OrchestrationJobMatcherResults {
         if (($token === null) === ($jobStorageClientFactory === null)) {
             throw new ClientException('Provide either a token or a Storage client factory of the job.');
+        }
+        // without a Storage call nothing else would tie the caller to the job
+        if ($jobStorageClientFactory !== null && $projectId === null) {
+            throw new ClientException('A Storage client factory of the job needs the project of the caller.');
         }
 
         try {
