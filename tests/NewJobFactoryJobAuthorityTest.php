@@ -16,6 +16,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\NewJobFactory;
+use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\Client as StorageClient;
 use Keboola\StorageApiBranch\ClientWrapper;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
@@ -23,6 +24,8 @@ use Keboola\StorageApiBranch\StorageApiToken;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
+use RuntimeException;
+use SensitiveParameter;
 
 /**
  * The job authority write of a new job and what the job stores then; Storage and encryption are mocked.
@@ -216,6 +219,38 @@ class NewJobFactoryJobAuthorityTest extends TestCase
 
         self::assertNull($job->getJobAuthorityId());
         self::assertSame('exchanged-storage-token', $job->getTokenDecrypted());
+    }
+
+    public function testARefusedCallerWithAStoredTokenLeavesNoAuthorityAndNoTokenInTheTrace(): void
+    {
+        $factory = $this->createFactory([self::written(true, 42, 'stored')]);
+        $ignoreArguments = (string) ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $factory->createNewJob(
+                self::JOB_DATA,
+                authorize: static function (BranchType $branchType, #[SensitiveParameter] array $jobData): never {
+                    throw new RuntimeException('Not allowed to run the job.');
+                },
+            );
+            self::fail('The job must be refused.');
+        } catch (RuntimeException $e) {
+            self::assertSame('Not allowed to run the job.', $e->getMessage());
+            // the frames of the factory only, the ones of the test runner hold its own data
+            $frames = array_filter(
+                $e->getTrace(),
+                fn(array $frame) => str_starts_with($frame['class'] ?? '', 'Keboola\\JobQueueInternalClient\\New'),
+            );
+            self::assertNotEmpty($frames);
+            self::assertStringNotContainsString(
+                self::JOB_DATA['#tokenString'],
+                print_r(array_column($frames, 'args'), true),
+            );
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoreArguments);
+        }
+        self::assertCount(0, $this->history);
     }
 
     public function testTheCreationFailsWhenTheAuthorityCannotBeWritten(): void
