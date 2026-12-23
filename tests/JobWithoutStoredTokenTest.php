@@ -542,7 +542,6 @@ class JobWithoutStoredTokenTest extends TestCase
     {
         yield 'a token and a factory' => ['storage-token', true, '123', 'Provide either'];
         yield 'neither' => [null, false, '123', 'Provide either'];
-        yield 'a factory without the project' => [null, true, null, 'needs the project'];
     }
 
     /**
@@ -567,6 +566,41 @@ class JobWithoutStoredTokenTest extends TestCase
                 projectId: $projectId,
                 jobStorageClientFactory: $withFactory ? $this->jobStorageClientFactory() : null,
             );
+    }
+
+    /**
+     * @return iterable<string, array{string, non-empty-string|null}>
+     */
+    public static function foreignJobs(): iterable
+    {
+        yield 'no project given' => ['999', null];
+        yield 'the project of the job given' => ['999', '999'];
+        yield 'another project given' => ['123', '999'];
+    }
+
+    /**
+     * @dataProvider foreignJobs
+     * @param non-empty-string|null $projectId
+     */
+    public function testTheOrchestrationMatcherHidesAJobOfAnotherProject(
+        string $jobProjectId,
+        ?string $projectId,
+    ): void {
+        $job = $this->createMock(PlainJobInterface::class);
+        $job->method('getProjectId')->willReturn($jobProjectId);
+        $internalClient = $this->createMock(Client::class);
+        $internalClient->method('getJob')->willReturn($job);
+        $internalClient->expects(self::never())->method('listJobs');
+        $matcher = new OrchestrationJobMatcher($internalClient, $this->serviceStorageClientFactory());
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('Job "789" not found');
+        $matcher->matchTaskJobsForOrchestrationJob(
+            '789',
+            null,
+            projectId: $projectId,
+            jobStorageClientFactory: $this->jobStorageClientFactory(),
+        );
     }
 
     public function testAnHttpErrorOfTheOrchestrationMatcherHoldsNoRequest(): void
