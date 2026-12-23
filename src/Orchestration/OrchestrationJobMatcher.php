@@ -35,7 +35,8 @@ class OrchestrationJobMatcher
      * @param non-empty-string|null $projectId Project of the caller: the job must belong to it, and it is
      *     sent as X-KBC-ProjectId when $authType is BEARER.
      * @param StorageClientPlainFactory|null $jobStorageClientFactory used instead of $token, which is null then: the
-     *     base client options of the factory carry the credential. $projectId is required with it.
+     *     base client options of the factory carry the credential. The job must belong to the project of that
+     *     credential as Storage verifies it, and to $projectId too when one is given.
      * @throws ClientException With code 404 when the job belongs to another project.
      */
     public function matchTaskJobsForOrchestrationJob(
@@ -48,11 +49,6 @@ class OrchestrationJobMatcher
         if (($token === null) === ($jobStorageClientFactory === null)) {
             throw new ClientException('Provide either a token or a Storage client factory of the job.');
         }
-        // without a Storage call nothing else would tie the caller to the job
-        if ($jobStorageClientFactory !== null && $projectId === null) {
-            throw new ClientException('A Storage client factory of the job needs the project of the caller.');
-        }
-
         try {
             $job = $this->internalClient->getJob($jobId);
         } catch (ClientException $e) {
@@ -63,8 +59,13 @@ class OrchestrationJobMatcher
         }
         // The internal client is not scoped to the caller's project, so the job has to be checked here;
         // a job of another project is answered like a missing one.
-        if ($projectId !== null && $job->getProjectId() !== $projectId) {
-            throw new ClientException(sprintf('Job "%s" not found', $jobId), 404);
+        $verifiedProjectId = $jobStorageClientFactory === null ? null : RequestFreeErrors::run(
+            fn() => $jobStorageClientFactory->createClientWrapper(new ClientOptions())->getToken()->getProjectId(),
+        );
+        foreach ([$projectId, $verifiedProjectId] as $callerProjectId) {
+            if ($callerProjectId !== null && $job->getProjectId() !== $callerProjectId) {
+                throw new ClientException(sprintf('Job "%s" not found', $jobId), 404);
+            }
         }
         $childJobs = $this->getOrchestrationTaskJobs($job);
         if ($jobStorageClientFactory === null) {
