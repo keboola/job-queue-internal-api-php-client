@@ -511,10 +511,19 @@ class JobWithoutStoredTokenTest extends TestCase
      */
     public static function shortLivedCredentials(): iterable
     {
+        $podToken = 'e30.' . rtrim(base64_encode('{"sub":"system:serviceaccount:apps:app-1"}'), '=') . '.signature';
+        // a payload whose base64url form differs from base64
+        $urlSafePayload = rtrim(strtr(base64_encode(
+            '{"sub":"system:serviceaccount:apps:app-1","n":"~~~???>>>"}',
+        ), '+/', '-_'), '=');
+
         yield 'assertion' => [self::CREDENTIAL];
-        yield 'pod token' => [
-            'e30.' . rtrim(base64_encode('{"sub":"system:serviceaccount:apps:app-1"}'), '=') . '.signature',
-        ];
+        yield 'pod token' => [$podToken];
+        yield 'pod token in base64url' => ['e30.' . $urlSafePayload . '.signature'];
+        yield 'a list of pod tokens' => [$podToken . ',' . $podToken];
+        yield 'a pod token after another credential' => ['kbc_pat_a.b, ' . $podToken];
+        yield 'a pod token with something appended' => [$podToken . '.more'];
+        yield 'an assertion after another credential' => ['storage-token,' . self::CREDENTIAL];
     }
 
     /**

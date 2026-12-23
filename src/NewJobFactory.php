@@ -51,7 +51,7 @@ class NewJobFactory extends JobFactory
      *     job; it is called before the authority of the job is written, so a refusal leaves none behind.
      */
     public function createNewJob(
-        array $data,
+        #[SensitiveParameter] array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
         #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
         ?Closure $authorize = null,
@@ -67,7 +67,7 @@ class NewJobFactory extends JobFactory
     }
 
     private function buildNewJob(
-        array $data,
+        #[SensitiveParameter] array $data,
         #[SensitiveParameter] ?string $subjectToken,
         #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory,
         ?Closure $authorize,
