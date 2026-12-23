@@ -151,6 +151,34 @@ class JobRuntimeResolverTest extends TestCase
         self::assertSame($expectedContext, $jobData['backend']['context']);
     }
 
+    public function forwardTokenData(): Generator
+    {
+        yield 'component with forward_token' => [['forward_token' => true], true];
+        yield 'component without forward_token' => [[], false];
+    }
+
+    /**
+     * @dataProvider forwardTokenData
+     */
+    public function testHasForwardTokenFollowsTheResolvedComponent(array $componentFlags, bool $expected): void
+    {
+        $jobData = self::JOB_DATA;
+        unset($jobData['configId']);
+        $jobData['configData'] = ['parameters' => ['foo' => 'bar']];
+        $componentData = [
+            'type' => 'dummy-component-type',
+            'id' => 'keboola.ex-db-snowflake',
+            'data' => ['definition' => ['tag' => '9.9.9']] + $componentFlags,
+        ];
+        $storageClient = $this->createMock(BranchAwareClient::class);
+        $storageClient->method('apiGet')->willReturn($componentData);
+        $jobRuntimeResolver = new JobRuntimeResolver($this->prepareStorageClientFactoryMock($storageClient));
+
+        $jobRuntimeResolver->resolveJobData($jobData, $this->createToken([]));
+
+        self::assertSame($expected, $jobRuntimeResolver->hasForwardToken());
+    }
+
     public function testResolveRuntimeSettingsInJob(): void
     {
         $jobData = $this::JOB_DATA;

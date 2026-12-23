@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\JobFactory;
 
 use Closure;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityResult;
 use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
 use Keboola\PermissionChecker\BranchType;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -58,8 +59,18 @@ class FullJobDefinition extends NewJobDefinition
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
                 ->end()
                 ->scalarNode('#tokenString')
-                    ->isRequired()->cannotBeEmpty()
+                    ->info('Encrypted Storage token of the job; absent when it is minted for the job.')
+                    ->cannotBeEmpty()
                     ->beforeNormalization()->always($this->getStringNormalizer())->end()
+                ->end()
+                ->integerNode('jobAuthorityId')
+                    ->info('Id of the job authority in Connection; set when the job has one.')
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
+                ->end()
+                ->enumNode('tokenSource')
+                    ->info('Where the Storage token of the job comes from; set together with jobAuthorityId.')
+                    ->values(['stored', 'minted'])
+                    ->beforeNormalization()->ifNull()->thenUnset()->end()
                 ->end()
                 ->scalarNode('componentId')
                     ->cannotBeEmpty()->isRequired()
@@ -290,6 +301,21 @@ class FullJobDefinition extends NewJobDefinition
                     && isset($v['delay']);
             })
             ->thenInvalid('delayedStartTime and delay cannot be set simultaneously');
+
+        $rootNode->validate()
+            ->ifTrue(function ($v) {
+                assert(is_array($v));
+                return !isset($v['#tokenString'])
+                    && ($v['tokenSource'] ?? null) !== JobAuthorityResult::TOKEN_SOURCE_MINTED;
+            })
+            ->thenInvalid('"#tokenString" is required unless the token of the job is minted');
+
+        $rootNode->validate()
+            ->ifTrue(function ($v) {
+                assert(is_array($v));
+                return isset($v['jobAuthorityId']) !== isset($v['tokenSource']);
+            })
+            ->thenInvalid('"jobAuthorityId" and "tokenSource" must be set together');
 
         return $rootNode;
     }

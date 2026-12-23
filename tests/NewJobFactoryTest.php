@@ -11,6 +11,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
 use Keboola\JobQueueInternalClient\JobFactory\JobType;
 use Keboola\JobQueueInternalClient\NewJobFactory;
 use Keboola\ObjectEncryptor\ObjectEncryptorFactory;
+use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\BranchAwareClient;
 use Keboola\StorageApi\Client;
 use Keboola\StorageApi\Components;
@@ -126,6 +127,9 @@ class NewJobFactoryTest extends BaseTest
         self::assertNull($job->getOrchestrationTaskId());
         self::assertNull($job->getOnlyOrchestrationTaskIds());
         self::assertNull($job->getPreviousJobId());
+        // the job authority switch is off: no authority, the token is stored
+        self::assertNull($job->getJobAuthorityId());
+        self::assertNull($job->getTokenSource());
     }
 
     public function testCreateNewJobNormalize(): void

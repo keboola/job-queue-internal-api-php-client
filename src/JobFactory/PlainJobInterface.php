@@ -114,6 +114,8 @@ interface PlainJobInterface
     public function getDesiredStatus(): string;
     public function getTag(): ?string;
     public function getTokenString(): string;
+    public function getJobAuthorityId(): ?int;
+    public function getTokenSource(): ?string;
     public function getTokenId(): string;
     public function getTokenDescription(): string;
     public function getParentRunId(): string;

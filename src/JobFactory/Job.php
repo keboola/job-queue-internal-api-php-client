@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Keboola\JobQueueInternalClient\JobFactory;
 
 use Keboola\JobQueueInternalClient\Exception\ClientException;
+use Keboola\JobQueueInternalClient\Exception\JobHasNoStoredTokenException;
+use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityResult;
 use Keboola\JobQueueInternalClient\JobFactory;
 use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\ClientException as StorageApiClientException;
@@ -38,8 +40,18 @@ class Job extends PlainJob implements JobInterface
         parent::__construct($data);
     }
 
+    /**
+     * @throws JobHasNoStoredTokenException when the token of the job is minted
+     */
     public function getTokenDecrypted(): string
     {
+        if ($this->getTokenSource() === JobAuthorityResult::TOKEN_SOURCE_MINTED) {
+            throw new JobHasNoStoredTokenException(sprintf(
+                'Job "%s" gets a minted token and stores no Storage token.',
+                $this->getId(),
+            ));
+        }
+
         return $this->tokenDecrypted ??= $this->objectEncryptor->decrypt(
             $this->getTokenString(),
             $this->getComponentId(),

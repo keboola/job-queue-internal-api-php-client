@@ -272,6 +272,15 @@ class JobRuntimeResolver
     }
 
     /**
+     * Whether the component of the last resolved job gets the Storage token forwarded. Processors are not
+     * looked at: a processor with `forward_token` under a component without it is refused the token by Connection.
+     */
+    public function hasForwardToken(): bool
+    {
+        return (bool) ($this->componentData['data']['forward_token'] ?? false);
+    }
+
+    /**
      * @param array{
      *     componentId: string,
      *     tag?: string|null,
