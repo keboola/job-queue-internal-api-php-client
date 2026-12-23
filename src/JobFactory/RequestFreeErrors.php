@@ -14,8 +14,9 @@ use Throwable;
 
 /**
  * For Storage calls made with the credential of a job: an HTTP error holds its request, and the request the
- * credential, so such an error is replaced by one of the same kind with the same message and code and nothing chained.
- * A transport error, which is neither a job client nor a Storage error, becomes a `RuntimeException`.
+ * credential, so such an error is replaced by one with the same message and code and nothing chained. Only the base
+ * class is kept: a job client error or its subclass becomes a `ClientException`, a Storage error or its subclass a
+ * Storage `ClientException`, anything else, such as a transport error, a `RuntimeException`.
  *
  * @internal
  */
