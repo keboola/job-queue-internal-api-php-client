@@ -264,7 +264,6 @@ class JobAuthorityClient
             $this->logger->warning(sprintf('Job authority %s %s failed: %s', $method, $path, $e->getMessage()));
             throw new JobAuthorityUnavailableException(
                 sprintf('Connection is not reachable: %s', $e->getMessage()),
-                $e,
             );
         }
 

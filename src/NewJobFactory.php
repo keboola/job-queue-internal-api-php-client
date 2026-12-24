@@ -16,9 +16,13 @@ use Keboola\JobQueueInternalClient\JobFactory\Job;
 use Keboola\JobQueueInternalClient\JobFactory\JobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
+use Keboola\JobQueueInternalClient\JobFactory\JobType;
 use Keboola\JobQueueInternalClient\JobFactory\NewJobDefinition;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
+use Keboola\JobQueueInternalClient\JobFactory\RequestFreeErrors;
 use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
+use Keboola\JobQueueInternalClient\JobFactory\SingleJobStorageClientFactoryProvider;
+use Keboola\JobQueueInternalClient\JobFactory\TokenlessNewJobDefinition;
 use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\ClientException as StorageClientException;
 use Keboola\StorageApiBranch\Factory\AuthType;
@@ -39,21 +43,47 @@ class NewJobFactory extends JobFactory
     /**
      * @param string|null $subjectToken the raw credential the caller sent, the proof of the job authority write. Only
      *     passed on to Connection, never stored. Without it the proof is `#tokenString`.
+     * @param StorageClientPlainFactory|null $jobStorageClientFactory creates a job which stores no token, instead of
+     *     `#tokenString`: the base client options of the factory carry the credential. A top-level job also needs
+     *     `$subjectToken`, a child `parentJobAuthorityId`. The job must get the token source `minted`.
      * @param (Closure(BranchType, array<mixed>): void)|null $authorize throws when the caller may not run the resolved
      *     job; it is called before the authority of the job is written, so a refusal leaves none behind.
      */
     public function createNewJob(
         array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
         ?Closure $authorize = null,
     ): JobInterface {
-        $data = $this->validateJobData($data, NewJobDefinition::class);
+        if ($jobStorageClientFactory === null) {
+            return $this->buildNewJob($data, $subjectToken, null, $authorize);
+        }
+        $this->checkTokenlessJob($data, $subjectToken);
+
+        return RequestFreeErrors::run(
+            fn() => $this->buildNewJob($data, $subjectToken, $jobStorageClientFactory, $authorize),
+        );
+    }
+
+    private function buildNewJob(
+        array $data,
+        #[SensitiveParameter] ?string $subjectToken,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory,
+        ?Closure $authorize,
+    ): JobInterface {
+        $data = $this->validateJobData(
+            $data,
+            $jobStorageClientFactory === null ? NewJobDefinition::class : TokenlessNewJobDefinition::class,
+        );
+        $storedToken = isset($data['#tokenString']) ? (string) $data['#tokenString'] : null;
 
         try {
-            $clientWrapper = $this->storageClientFactory->createClientWrapper(new ClientOptions(
-                token: (string) $data['#tokenString'],
-                authType: AuthType::STORAGE_TOKEN,
-            ));
+            $clientWrapper = $jobStorageClientFactory !== null
+                ? $jobStorageClientFactory->createClientWrapper(new ClientOptions())
+                : $this->storageClientFactory->createClientWrapper(new ClientOptions(
+                    token: $storedToken,
+                    authType: AuthType::STORAGE_TOKEN,
+                ));
             $token = $clientWrapper->getToken();
 
             $jobId = $clientWrapper->getBasicClient()->generateId();
@@ -82,7 +112,6 @@ class NewJobFactory extends JobFactory
             'projectId' => $token->getProjectId(),
             'projectName' => $token->getProjectName(),
             'tokenId' => $token->getTokenId(),
-            '#tokenString' => $data['#tokenString'],
             'tokenDescription' => $token->getTokenDesc(),
             'status' => JobInterface::STATUS_CREATED,
             'desiredStatus' => JobInterface::DESIRED_STATUS_PROCESSING,
@@ -119,7 +148,17 @@ class NewJobFactory extends JobFactory
         if (is_array($creator) && $creator !== []) {
             $jobData['creator'] = $creator;
         }
-        $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token);
+        if ($storedToken !== null) {
+            $jobData['#tokenString'] = $storedToken;
+        }
+        $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token, $jobStorageClientFactory);
+        // a container job runs no component, so its executor does not matter
+        if ($jobStorageClientFactory !== null
+            && $jobData['executor'] === Executor::DIND->value
+            && !JobType::from((string) $jobData['type'])->isContainer()
+        ) {
+            throw new ClientException('A job which stores no token cannot run on the "dind" executor.');
+        }
 
         if ($authorize !== null) {
             $authorize(BranchType::from($jobData['branchType']), $jobData);
@@ -129,7 +168,7 @@ class NewJobFactory extends JobFactory
         $parentId = $data['parentJobAuthorityId'] ?? null;
         $authority = $this->writeJobAuthority(
             is_int($parentId) ? $parentId : null,
-            $subjectToken ?? (string) $data['#tokenString'],
+            $subjectToken ?? $storedToken ?? '',
             (string) $jobId,
             (int) $token->getProjectId(),
             BranchType::from($jobData['branchType']) === BranchType::DEFAULT,
@@ -140,6 +179,11 @@ class NewJobFactory extends JobFactory
         if ($authority->hasAuthority) {
             $jobData['jobAuthorityId'] = $authority->id;
             $jobData['tokenSource'] = $authority->tokenSource;
+        }
+        if ($jobStorageClientFactory !== null && !$authority->isMinted()) {
+            throw new ClientException(
+                'The job cannot be created: its job authority needs a stored token, which this caller has none of.',
+            );
         }
         // A minted token is asked for when the job needs it. With a stored source the token of the job is the only
         // one there is: Connection mints none for such an authority.
@@ -157,7 +201,30 @@ class NewJobFactory extends JobFactory
 
         $data = $this->validateJobData($data, FullJobDefinition::class);
         assert(isset($data['id']) && isset($data['mode']) && isset($data['isFinished']));
-        return new Job($this->objectEncryptor, $this->storageClientFactory, $data);
+        return new Job(
+            $this->objectEncryptor,
+            $this->storageClientFactory,
+            $data,
+            $jobStorageClientFactory === null
+                ? null
+                : new SingleJobStorageClientFactoryProvider($jobStorageClientFactory),
+        );
+    }
+
+    /**
+     * What can be refused before any call, for a job created without a stored token.
+     */
+    private function checkTokenlessJob(array $data, #[SensitiveParameter] ?string $subjectToken): void
+    {
+        if (isset($data['#tokenString'])) {
+            throw new ClientException('Provide either "#tokenString" or a Storage client factory of the job.');
+        }
+        if ($this->jobAuthorityClient === null) {
+            throw new ClientException('A job which stores no token needs the job authority, which is switched off.');
+        }
+        if (($subjectToken === null || $subjectToken === '') && !is_int($data['parentJobAuthorityId'] ?? null)) {
+            throw new ClientException('A job which stores no token needs a subject token or a parent job authority.');
+        }
     }
 
     /**

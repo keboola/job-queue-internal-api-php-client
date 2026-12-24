@@ -17,6 +17,7 @@ use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
 use Keboola\StorageApiBranch\Factory\StorageClientPlainFactory;
 use Keboola\StorageApiBranch\StorageApiToken;
+use SensitiveParameter;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
 /**
@@ -29,7 +30,7 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
  *     projectName?: string|null,
  *     tokenId: string,
  *     tokenDescription?: string|null,
- *     '#tokenString': string,
+ *     '#tokenString'?: string,
  *     componentId: string,
  *     configId?: string|int|null,
  *     mode: string|null,
@@ -91,7 +92,7 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
  *     projectName?: string|null,
  *     tokenId: string,
  *     tokenDescription?: string|null,
- *     '#tokenString': string,
+ *     '#tokenString'?: string,
  *     componentId: string,
  *     configId?: string|int|null,
  *     mode: string|null,
@@ -222,22 +223,30 @@ class JobRuntimeResolver
     /**
      * @param JobDataInput $jobData
      * @param StorageApiToken $token
+     * @param StorageClientPlainFactory|null $jobStorageClientFactory for a job without `#tokenString`, see
+     *     {@see JobStorageClientFactoryProvider}
      * @return JobDataResolved
      */
-    public function resolveJobData(array $jobData, StorageApiToken $token): array
-    {
+    public function resolveJobData(
+        array $jobData,
+        #[SensitiveParameter] StorageApiToken $token,
+        #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
+    ): array {
         $this->configuration = null;
         $this->rawConfiguration = null;
         $this->jobData = $jobData;
 
         try {
-            $this->clientWrapper = $this->storageClientFactory->createClientWrapper(new ClientOptions(
-                token: $jobData['#tokenString'],
-                branchId: isset($jobData['branchId']) && $jobData['branchId'] !== '' ?
-                    (string) $jobData['branchId'] :
-                    null,
-                authType: AuthType::STORAGE_TOKEN,
-            ));
+            $branchId = isset($jobData['branchId']) && $jobData['branchId'] !== ''
+                ? (string) $jobData['branchId']
+                : null;
+            $this->clientWrapper = $jobStorageClientFactory !== null
+                ? $jobStorageClientFactory->createClientWrapper(new ClientOptions(branchId: $branchId))
+                : $this->storageClientFactory->createClientWrapper(new ClientOptions(
+                    token: $jobData['#tokenString'] ?? null,
+                    branchId: $branchId,
+                    authType: AuthType::STORAGE_TOKEN,
+                ));
 
             $this->componentsApiClient = new Components($this->clientWrapper->getBranchClient());
             /** @var array{id: string, type: string, name: string, description: string, longDescription: string, version: int, complexity: string, categories: list<string>, data: array{definition: array{type: string, uri: string, tag?: string, digest?: string, repository?: array{region?: string, username?: string, '#password'?: string, server?: string}, build_options?: array<string, mixed>}, memory?: string, configuration_format?: string, process_timeout?: int, forward_token?: bool, forward_token_details?: bool, default_bucket?: bool, image_parameters?: mixed, network?: string, default_bucket_stage?: string, vendor?: mixed, synchronous_actions?: list<scalar>, logging?: array{type?: string, verbosity?: array<scalar>, gelf_server_type?: string, no_application_errors?: bool}, staging_storage?: array{input?: string, output?: string}}} $componentData */
@@ -399,7 +408,7 @@ class JobRuntimeResolver
      *     backend?: array{type?: string|null, containerType?: string|null, context?: string|null}
      * } $jobData
      */
-    private function resolveBackend(array $jobData, StorageApiToken $token): Backend
+    private function resolveBackend(array $jobData, #[SensitiveParameter] StorageApiToken $token): Backend
     {
         $tempBackend = $this->getBackend($jobData);
 
@@ -666,7 +675,7 @@ class JobRuntimeResolver
     /**
      * @param array{executor?: string|null} $jobData
      */
-    private function resolveExecutor(array $jobData, StorageApiToken $token): Executor
+    private function resolveExecutor(array $jobData, #[SensitiveParameter] StorageApiToken $token): Executor
     {
         $value = $jobData['executor'] ??
             $this->getConfigData()['runtime']['executor'] ??
