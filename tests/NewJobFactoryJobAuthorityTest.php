@@ -25,6 +25,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * The job authority write of a new job and what the job stores then; Storage and encryption are mocked.
@@ -220,24 +221,35 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         self::assertSame('exchanged-storage-token', $job->getTokenDecrypted());
     }
 
-    public function testARefusedCallerLeavesNoAuthority(): void
+    public function testARefusedCallerWithAStoredTokenLeavesNoAuthorityAndNoTokenInTheTrace(): void
     {
         $factory = $this->createFactory([self::written(true, 42, 'stored')]);
-        $checked = [];
+        $ignoreArguments = (string) ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
 
         try {
             $factory->createNewJob(
                 self::JOB_DATA,
-                authorize: static function (BranchType $branchType, array $jobData) use (&$checked): never {
-                    $checked = [$branchType, $jobData['componentId']];
+                authorize: static function (BranchType $branchType, #[SensitiveParameter] array $jobData): never {
                     throw new RuntimeException('Not allowed to run the job.');
                 },
             );
             self::fail('The job must be refused.');
         } catch (RuntimeException $e) {
             self::assertSame('Not allowed to run the job.', $e->getMessage());
+            // the frames of the factory only, the ones of the test runner hold its own data
+            $frames = array_filter(
+                $e->getTrace(),
+                fn(array $frame) => str_starts_with($frame['class'] ?? '', 'Keboola\\JobQueueInternalClient\\New'),
+            );
+            self::assertNotEmpty($frames);
+            self::assertStringNotContainsString(
+                self::JOB_DATA['#tokenString'],
+                print_r(array_column($frames, 'args'), true),
+            );
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoreArguments);
         }
-        self::assertSame([BranchType::DEFAULT, 'keboola.component'], $checked);
         self::assertCount(0, $this->history);
     }
 

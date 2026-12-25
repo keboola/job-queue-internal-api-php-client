@@ -21,6 +21,7 @@ use Keboola\JobQueueInternalClient\JobFactory\NewJobDefinition;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\RequestFreeErrors;
 use Keboola\JobQueueInternalClient\JobFactory\Runtime\Executor;
+use Keboola\JobQueueInternalClient\JobFactory\ShortLivedCredential;
 use Keboola\JobQueueInternalClient\JobFactory\SingleJobStorageClientFactoryProvider;
 use Keboola\JobQueueInternalClient\JobFactory\TokenlessNewJobDefinition;
 use Keboola\PermissionChecker\BranchType;
@@ -50,7 +51,7 @@ class NewJobFactory extends JobFactory
      *     job; it is called before the authority of the job is written, so a refusal leaves none behind.
      */
     public function createNewJob(
-        array $data,
+        #[SensitiveParameter] array $data,
         #[SensitiveParameter] ?string $subjectToken = null,
         #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory = null,
         ?Closure $authorize = null,
@@ -66,7 +67,7 @@ class NewJobFactory extends JobFactory
     }
 
     private function buildNewJob(
-        array $data,
+        #[SensitiveParameter] array $data,
         #[SensitiveParameter] ?string $subjectToken,
         #[SensitiveParameter] ?StorageClientPlainFactory $jobStorageClientFactory,
         ?Closure $authorize,
@@ -76,6 +77,12 @@ class NewJobFactory extends JobFactory
             $jobStorageClientFactory === null ? NewJobDefinition::class : TokenlessNewJobDefinition::class,
         );
         $storedToken = isset($data['#tokenString']) ? (string) $data['#tokenString'] : null;
+        if ($storedToken !== null && ShortLivedCredential::is($storedToken)) {
+            throw new ClientException(
+                'A job cannot be created with this credential: it lives only minutes and is never stored in a job.',
+                400,
+            );
+        }
 
         try {
             $clientWrapper = $jobStorageClientFactory !== null

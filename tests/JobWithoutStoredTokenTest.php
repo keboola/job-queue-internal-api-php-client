@@ -23,6 +23,7 @@ use Keboola\JobQueueInternalClient\JobFactory\JobStorageClientFactoryProvider;
 use Keboola\JobQueueInternalClient\JobFactory\PlainJobInterface;
 use Keboola\JobQueueInternalClient\NewJobFactory;
 use Keboola\JobQueueInternalClient\Orchestration\OrchestrationJobMatcher;
+use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\ClientException as StorageClientException;
 use Keboola\StorageApiBranch\Factory\AuthType;
 use Keboola\StorageApiBranch\Factory\ClientOptions;
@@ -481,6 +482,65 @@ class JobWithoutStoredTokenTest extends TestCase
             self::assertStringContainsString('tasks must be an array', $e->getMessage());
         }
         $this->assertEveryStorageRequestCarriesTheCredential();
+    }
+
+    public function testARefusedCallerLeavesNoAuthorityBehind(): void
+    {
+        $factory = $this->createFactory([true, 42, 'minted']);
+
+        try {
+            $factory->createNewJob(
+                self::JOB_DATA,
+                self::CREDENTIAL,
+                $this->jobStorageClientFactory(),
+                function (BranchType $branchType, array $jobData): void {
+                    self::assertSame(BranchType::DEFAULT, $branchType);
+                    self::assertSame('keboola.component', $jobData['componentId']);
+                    throw new RuntimeException('Not allowed to run the job.');
+                },
+            );
+            self::fail('The job must be refused.');
+        } catch (RuntimeException $e) {
+            self::assertSame('Not allowed to run the job.', $e->getMessage());
+        }
+        self::assertCount(0, $this->authorityRequests);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function shortLivedCredentials(): iterable
+    {
+        $podToken = 'e30.' . rtrim(base64_encode('{"sub":"system:serviceaccount:apps:app-1"}'), '=') . '.signature';
+        // a payload whose base64url form differs from base64
+        $urlSafePayload = rtrim(strtr(base64_encode(
+            '{"sub":"system:serviceaccount:apps:app-1","n":"~~~???>>>"}',
+        ), '+/', '-_'), '=');
+
+        yield 'assertion' => [self::CREDENTIAL];
+        yield 'pod token' => [$podToken];
+        yield 'pod token in base64url' => ['e30.' . $urlSafePayload . '.signature'];
+        yield 'a list of pod tokens' => [$podToken . ',' . $podToken];
+        yield 'a pod token after another credential' => ['kbc_pat_a.b, ' . $podToken];
+        yield 'a pod token with something appended' => [$podToken . '.more'];
+        yield 'an assertion after another credential' => ['storage-token,' . self::CREDENTIAL];
+    }
+
+    /**
+     * @dataProvider shortLivedCredentials
+     */
+    public function testAShortLivedCredentialIsNeverStored(string $credential): void
+    {
+        $factory = $this->createFactory([true, 42, 'stored']);
+
+        try {
+            $factory->createNewJob(['#tokenString' => $credential] + self::JOB_DATA);
+            self::fail('The job must be refused.');
+        } catch (ClientException $e) {
+            self::assertStringContainsString('never stored in a job', $e->getMessage());
+            self::assertStringNotContainsString($credential, $e->getMessage());
+        }
+        self::assertCount(0, $this->authorityRequests);
     }
 
     public function testAnErrorOfTheFactoryPathHoldsNoCredentialInItsTrace(): void
