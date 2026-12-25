@@ -11,6 +11,7 @@ use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use JsonSerializable;
+use Keboola\ApiClientBase\Auth\RequestAuthenticatorInterface;
 use Keboola\JobQueueInternalClient\Client;
 use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\ResultVersionConflictException;
@@ -169,6 +170,18 @@ class ClientTest extends BaseTest
             internalQueueToken: $storageApiToken,
             storageApiToken: $internalAuthToken,
             applicationToken: $applicationToken,
+        );
+    }
+
+    public function testCreateClientRefusesATokenTogetherWithAnAuthenticator(): void
+    {
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('Provide either a token or a request authenticator.');
+        new Client(
+            $this->createMock(ExistingJobFactory::class),
+            'http://example.com/',
+            internalQueueToken: 'testToken',
+            authenticator: $this->createMock(RequestAuthenticatorInterface::class),
         );
     }
 
