@@ -9,12 +9,14 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
+use Keboola\JobQueueInternalClient\Exception\ClientException;
 use Keboola\JobQueueInternalClient\Exception\JobHasNoStoredTokenException;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityClient;
 use Keboola\JobQueueInternalClient\JobAuthority\JobAuthorityUnavailableException;
 use Keboola\JobQueueInternalClient\JobFactory\JobInterface;
 use Keboola\JobQueueInternalClient\JobFactory\JobObjectEncryptor;
 use Keboola\JobQueueInternalClient\JobFactory\JobRuntimeResolver;
+use Keboola\JobQueueInternalClient\JobFactory\JobType;
 use Keboola\JobQueueInternalClient\NewJobFactory;
 use Keboola\PermissionChecker\BranchType;
 use Keboola\StorageApi\Client as StorageClient;
@@ -63,6 +65,7 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         ?array $responses,
         bool $forwardTokenStep = false,
         string $executor = 'k8sContainers',
+        string $type = 'standard',
     ): NewJobFactory {
         $token = $this->createMock(StorageApiToken::class);
         $token->method('getProjectId')->willReturn('123');
@@ -81,7 +84,7 @@ class NewJobFactoryJobAuthorityTest extends TestCase
             fn(array $jobData) => [
                 'branchType' => 'default',
                 'branchId' => '1',
-                'type' => 'standard',
+                'type' => $type,
                 'executor' => $executor,
             ] + $jobData,
         );
@@ -199,6 +202,28 @@ class NewJobFactoryJobAuthorityTest extends TestCase
         self::assertIsArray($body);
         self::assertFalse($body['forwardTokenStep']);
         self::assertStoresTheToken($job);
+    }
+
+    public function testAMintedJobCannotRunOnDind(): void
+    {
+        // the caller holds a token, so only the answer of the write tells that the job would store none
+        $factory = $this->createFactory([self::written(true, 46, 'minted')], false, 'dind');
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('A job which stores no token cannot run on the "dind" executor.');
+        $factory->createNewJob(self::JOB_DATA);
+    }
+
+    public function testAMintedContainerJobMayHaveTheDindExecutor(): void
+    {
+        $job = $this->createFactory(
+            [self::written(true, 47, 'minted')],
+            false,
+            'dind',
+            JobType::ORCHESTRATION_CONTAINER->value,
+        )->createNewJob(self::JOB_DATA);
+
+        self::assertStoresNoToken($job);
     }
 
     public function testAChildSendsTheParentAuthorityAndNoCredential(): void

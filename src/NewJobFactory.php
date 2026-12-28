@@ -159,12 +159,8 @@ class NewJobFactory extends JobFactory
             $jobData['#tokenString'] = $storedToken;
         }
         $jobData = $this->jobRuntimeResolver->resolveJobData($jobData, $token, $jobStorageClientFactory);
-        // a container job runs no component, so its executor does not matter
-        if ($jobStorageClientFactory !== null
-            && $jobData['executor'] === Executor::DIND->value
-            && !JobType::from((string) $jobData['type'])->isContainer()
-        ) {
-            throw new ClientException('A job which stores no token cannot run on the "dind" executor.');
+        if ($jobStorageClientFactory !== null) {
+            $this->refuseTokenlessDindJob($jobData['executor'], (string) $jobData['type']);
         }
 
         if ($authorize !== null) {
@@ -195,6 +191,9 @@ class NewJobFactory extends JobFactory
         // A minted token is asked for when the job needs it. With a stored source the token of the job is the only
         // one there is: Connection mints none for such an authority.
         if ($authority->isMinted()) {
+            // A caller which holds a token learns only now that the job would store none. The authority stays: only
+            // its holder can end it.
+            $this->refuseTokenlessDindJob($jobData['executor'], (string) $jobData['type']);
             unset($jobData['#tokenString']);
         }
 
@@ -216,6 +215,16 @@ class NewJobFactory extends JobFactory
                 ? null
                 : new SingleJobStorageClientFactoryProvider($jobStorageClientFactory),
         );
+    }
+
+    /**
+     * A DIND job needs a stored token. A container job runs no component, so its executor does not matter.
+     */
+    private function refuseTokenlessDindJob(mixed $executor, string $type): void
+    {
+        if ($executor === Executor::DIND->value && !JobType::from($type)->isContainer()) {
+            throw new ClientException('A job which stores no token cannot run on the "dind" executor.');
+        }
     }
 
     /**
